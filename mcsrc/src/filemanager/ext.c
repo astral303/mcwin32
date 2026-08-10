@@ -618,7 +618,10 @@ get_popen_information (const char *cmd_file, const char *args, char *buf, int bu
     FILE *f;
 
 #if defined(WIN32)
-    command = g_strconcat (cmd_file, args, " 2>nul", (char *) NULL);
+    const char *null_device =
+        mc_global.shell != NULL && mc_global.shell->type == SHELL_POWER ? "$null" : "NUL";
+
+    command = g_strconcat (cmd_file, args, " 2>", null_device, (char *) NULL);
 #else
     command = g_strconcat (cmd_file, args, " 2>/dev/null", (char *) NULL);
 #endif
