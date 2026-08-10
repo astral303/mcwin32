@@ -1,0 +1,507 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$captureModulePath = Join-Path $PSScriptRoot 'Capture.psm1'
+Import-Module $captureModulePath -Force
+
+$script:VirtualKeys = @{
+    Backspace = 0x08
+    Enter = 0x0D
+    Escape = 0x1B
+    F3 = 0x72
+    F10 = 0x79
+    F13 = 0x7C
+}
+
+$script:ControlKeyStates = @{
+    Alt = 0x0002
+    Ctrl = 0x0008
+    Shift = 0x0010
+}
+
+function Write-McTerminalEvent {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Context,
+
+        [Parameter(Mandatory)]
+        [string] $Name,
+
+        [hashtable] $Details = @{}
+    )
+
+    $entry = [ordered] @{
+        TimestampUtc = [DateTime]::UtcNow.ToString('O')
+        Scenario = $Context.ScenarioName
+        Event = $Name
+        Details = $Details
+    }
+    $line = $entry | ConvertTo-Json -Compress -Depth 8
+    [IO.File]::AppendAllText(
+        $Context.EventLogPath,
+        $line + [Environment]::NewLine,
+        [Text.UTF8Encoding]::new($false)
+    )
+}
+
+function Resolve-McTerminalShellPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('ProfilePowerShell', 'Unset', 'Cmd')]
+        [string] $ShellMode,
+
+        [AllowEmptyString()]
+        [string] $ShellPath = ''
+    )
+
+    if ($ShellMode -eq 'Unset') {
+        if (-not [string]::IsNullOrWhiteSpace($ShellPath)) {
+            throw '-ShellPath cannot be used with shell mode Unset.'
+        }
+        return ''
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ShellPath)) {
+        $resolvedOverride = Resolve-Path -LiteralPath $ShellPath -ErrorAction Stop
+        return $resolvedOverride.Path
+    }
+
+    if ($ShellMode -eq 'Cmd') {
+        $commandShell = [Environment]::GetEnvironmentVariable('ComSpec', 'Process')
+        if ([string]::IsNullOrWhiteSpace($commandShell)) {
+            throw 'ComSpec is not defined for the current process.'
+        }
+        return (Resolve-Path -LiteralPath $commandShell -ErrorAction Stop).Path
+    }
+
+    return (Get-Process -Id $PID -ErrorAction Stop).Path
+}
+
+function Wait-McTerminalPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $Path,
+
+        [Parameter(Mandatory)]
+        [TimeSpan] $Timeout
+    )
+
+    $deadline = [DateTime]::UtcNow + $Timeout
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (Test-Path -LiteralPath $Path -PathType Leaf) {
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }
+
+    throw "Timed out waiting for file '$Path'."
+}
+
+function Invoke-McArgumentListProcess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string] $FilePath,
+
+        [Parameter(Mandatory)]
+        [string[]] $ArgumentList,
+
+        [switch] $CreateNoWindow
+    )
+
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $FilePath
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $CreateNoWindow
+    foreach ($argument in $ArgumentList) {
+        [void] $startInfo.ArgumentList.Add($argument)
+    }
+
+    $process = [Diagnostics.Process]::Start($startInfo)
+    if ($null -eq $process) {
+        throw "Failed to start '$FilePath'."
+    }
+
+    try {
+        $process.WaitForExit()
+        return $process.ExitCode
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Start-McTerminalSession {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Context,
+
+        [ValidateRange(40, 500)]
+        [int] $Columns = 120,
+
+        [ValidateRange(15, 200)]
+        [int] $Rows = 40
+    )
+
+    $sessionId = [guid]::NewGuid().ToString('N')
+    $windowTitle = "mcwin32-test-$PID-$sessionId"
+    $sessionDirectory = Join-Path $Context.ArtifactDirectory "session-$sessionId"
+    [void] (New-Item -ItemType Directory -Path $sessionDirectory -ErrorAction Stop)
+    $processIdPath = Join-Path $sessionDirectory 'console-process-id.txt'
+    $exitCodePath = Join-Path $sessionDirectory 'mc-exit-code.txt'
+    $environmentPath = Join-Path $sessionDirectory 'launch-environment.json'
+    $launcherPath = Join-Path $PSScriptRoot 'Launch-McSession.ps1'
+
+    $arguments = @(
+        '--window', 'new',
+        '--size', "$Columns,$Rows",
+        'new-tab',
+        '--title', $windowTitle,
+        $Context.PwshPath,
+        '-NoLogo',
+        '-NoProfile',
+        '-NoExit',
+        '-File', $launcherPath,
+        '-McPath', $Context.McPath,
+        '-FixturePath', $Context.FixtureRoot,
+        '-ProfileRoot', $Context.ProfileRoot,
+        '-ProcessIdPath', $processIdPath,
+        '-ExitCodePath', $exitCodePath,
+        '-EnvironmentPath', $environmentPath,
+        '-ShellMode', $Context.ShellMode,
+        '-ShellPath', $Context.ShellPath
+    )
+
+    Write-McTerminalEvent -Context $Context -Name 'session.launching' -Details @{
+        WindowTitle = $windowTitle
+        McPath = $Context.McPath
+        ShellMode = $Context.ShellMode
+        ShellPath = $Context.ShellPath
+    }
+
+    $terminalExitCode = Invoke-McArgumentListProcess `
+        -FilePath $Context.WtPath `
+        -ArgumentList $arguments
+    if ($terminalExitCode -ne 0) {
+        throw "wt.exe failed with exit code $terminalExitCode."
+    }
+
+    $window = $null
+    $terminal = $null
+    try {
+        $window = Find-McTerminalWindow -Title $windowTitle -Timeout $Context.Timeout
+        $terminal = Find-McTerminalControl -Window $window
+        Wait-McTerminalPath -Path $processIdPath -Timeout $Context.Timeout
+
+        $launcherProcessId = 0
+        $serializedProcessId = [IO.File]::ReadAllText($processIdPath).Trim()
+        if (-not [int]::TryParse($serializedProcessId, [ref] $launcherProcessId)) {
+            throw "Launcher wrote an invalid process id: '$serializedProcessId'."
+        }
+
+        $launcherProcess = Get-Process -Id $launcherProcessId -ErrorAction Stop
+        $session = [pscustomobject] @{
+            Context = $Context
+            ArtifactDirectory = $sessionDirectory
+            WindowTitle = $windowTitle
+            Window = $window
+            Terminal = $terminal
+            LauncherProcessId = $launcherProcessId
+            LauncherStartTime = $launcherProcess.StartTime
+            ExitCodePath = $exitCodePath
+        }
+
+        [void] $Context.Sessions.Add($session)
+        Write-McTerminalEvent -Context $Context -Name 'session.started' -Details @{
+            LauncherProcessId = $launcherProcessId
+        }
+        return $session
+    }
+    catch {
+        if ($null -ne $terminal) {
+            try {
+                $startupFailureText = Get-McTerminalText -Terminal $terminal
+                Save-McTerminalText `
+                    -ArtifactDirectory $sessionDirectory `
+                    -Name 'startup-failure' `
+                    -Text $startupFailureText | Out-Null
+            }
+            catch {
+                Write-Warning "Failed to capture the partially started test window: $_"
+            }
+        }
+        if ($null -ne $window) {
+            try {
+                Close-McTerminalWindow -Window $window
+            }
+            catch {
+                Write-Warning "Failed to close a partially started test window: $_"
+            }
+        }
+        throw
+    }
+}
+
+function Invoke-McConsoleInput {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [object[]] $Actions
+    )
+
+    if ($Actions.Count -eq 0) {
+        throw 'At least one console input action is required.'
+    }
+
+    $actionId = [guid]::NewGuid().ToString('N')
+    $actionsPath = Join-Path $Session.ArtifactDirectory "input-$actionId.json"
+    [IO.File]::WriteAllText(
+        $actionsPath,
+        ($Actions | ConvertTo-Json -Depth 5),
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    $helperPath = Join-Path $PSScriptRoot 'Send-ConsoleInput.ps1'
+    $helperArguments = @(
+        '-NoLogo',
+        '-NoProfile',
+        '-File', $helperPath,
+        '-ProcessId', [string] $Session.LauncherProcessId,
+        '-ActionsPath', $actionsPath
+    )
+    $helperExitCode = Invoke-McArgumentListProcess `
+        -FilePath $Session.Context.PwshPath `
+        -ArgumentList $helperArguments `
+        -CreateNoWindow
+    if ($helperExitCode -ne 0) {
+        throw "Console input helper failed with exit code $helperExitCode."
+    }
+
+    Write-McTerminalEvent -Context $Session.Context -Name 'input.sent' -Details @{
+        ActionCount = $Actions.Count
+        ActionsPath = $actionsPath
+    }
+}
+
+function Get-McKeyAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Backspace', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [string] $Key,
+
+        [ValidateSet('Alt', 'Ctrl', 'Shift')]
+        [string[]] $Modifier = @()
+    )
+
+    $controlKeyState = 0
+    foreach ($name in $Modifier) {
+        $controlKeyState = $controlKeyState -bor $script:ControlKeyStates[$name]
+    }
+
+    $unicodeCharacter = switch ($Key) {
+        'Backspace' { 0x08 }
+        'Enter' { 0x0D }
+        'Escape' { 0x1B }
+        default { 0 }
+    }
+
+    return [pscustomobject] @{
+        Kind = 'Key'
+        VirtualKey = $script:VirtualKeys[$Key]
+        UnicodeCharacter = $unicodeCharacter
+        ControlKeyState = $controlKeyState
+    }
+}
+
+function Send-McTerminalText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Text,
+
+        [switch] $Submit
+    )
+
+    $actions = [Collections.Generic.List[object]]::new()
+    if ($Text.Length -gt 0) {
+        $actions.Add([pscustomobject] @{ Kind = 'Text'; Text = $Text })
+    }
+    if ($Submit) {
+        $actions.Add((Get-McKeyAction -Key Enter))
+    }
+
+    Invoke-McConsoleInput -Session $Session -Actions $actions.ToArray()
+}
+
+function Send-McTerminalKey {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Backspace', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [string] $Key,
+
+        [ValidateSet('Alt', 'Ctrl', 'Shift')]
+        [string[]] $Modifier = @()
+    )
+
+    $action = Get-McKeyAction -Key $Key -Modifier $Modifier
+    Invoke-McConsoleInput -Session $Session -Actions @($action)
+}
+
+function Save-McTerminalCapture {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [string] $Name
+    )
+
+    $text = Get-McTerminalText -Terminal $Session.Terminal
+    $path = Save-McTerminalText `
+        -ArtifactDirectory $Session.ArtifactDirectory `
+        -Name $Name `
+        -Text $text
+    Write-McTerminalEvent -Context $Session.Context -Name 'capture.saved' -Details @{
+        Name = $Name
+        Path = $path
+    }
+    return $text
+}
+
+function Wait-McTerminalSessionText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [string] $Needle,
+
+        [Parameter(Mandatory)]
+        [TimeSpan] $Timeout
+    )
+
+    return Wait-McTerminalText `
+        -Terminal $Session.Terminal `
+        -Needle $Needle `
+        -Timeout $Timeout
+}
+
+function Wait-McTerminalSessionExit {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [TimeSpan] $Timeout
+    )
+
+    Wait-McTerminalPath -Path $Session.ExitCodePath -Timeout $Timeout
+    $serializedExitCode = [IO.File]::ReadAllText($Session.ExitCodePath).Trim()
+    $exitCode = 0
+    if (-not [int]::TryParse($serializedExitCode, [ref] $exitCode)) {
+        throw "Launcher wrote an invalid MC exit code: '$serializedExitCode'."
+    }
+
+    Write-McTerminalEvent -Context $Session.Context -Name 'session.mc-exited' -Details @{
+        ExitCode = $exitCode
+    }
+    return $exitCode
+}
+
+function Stop-McTerminalSession {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session
+    )
+
+    try {
+        Close-McTerminalWindow -Window $Session.Window
+    }
+    catch {
+        Write-McTerminalEvent -Context $Session.Context -Name 'session.window-close-failed' -Details @{
+            Error = $_.Exception.Message
+        }
+    }
+
+    $deadline = [DateTime]::UtcNow + [TimeSpan]::FromSeconds(5)
+    do {
+        $launcherProcess = Get-Process -Id $Session.LauncherProcessId -ErrorAction SilentlyContinue
+        if ($null -eq $launcherProcess) {
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    if ($null -ne $launcherProcess -and $launcherProcess.StartTime -eq $Session.LauncherStartTime) {
+        Stop-Process -InputObject $launcherProcess -Force -ErrorAction Stop
+    }
+
+    [void] $Session.Context.Sessions.Remove($Session)
+    Write-McTerminalEvent -Context $Session.Context -Name 'session.stopped'
+}
+
+function Stop-McTerminalSessions {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Context
+    )
+
+    $sessions = @($Context.Sessions)
+    foreach ($session in $sessions) {
+        try {
+            Stop-McTerminalSession -Session $session
+        }
+        catch {
+            Write-McTerminalEvent -Context $Context -Name 'session.cleanup-failed' -Details @{
+                Error = $_.Exception.Message
+            }
+        }
+    }
+}
+
+function ConvertTo-McPowerShellLiteral {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    return "'$($Value.Replace("'", "''"))'"
+}
+
+Export-ModuleMember -Function @(
+    'Write-McTerminalEvent',
+    'Resolve-McTerminalShellPath',
+    'Wait-McTerminalPath',
+    'Start-McTerminalSession',
+    'Send-McTerminalText',
+    'Send-McTerminalKey',
+    'Save-McTerminalCapture',
+    'Wait-McTerminalSessionText',
+    'Wait-McTerminalSessionExit',
+    'Stop-McTerminalSession',
+    'Stop-McTerminalSessions',
+    'ConvertTo-McPowerShellLiteral'
+)
