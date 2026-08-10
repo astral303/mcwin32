@@ -267,6 +267,8 @@ ShellA(const char *shell, const char *cmd,
         if (pwsh) {
             unsigned idx = 0;
 
+            args.flags |= W32_SPAWNQUOTEARGS;
+
             slash = shname - 1;
             while ((slash = strchr(slash + 1, XSLASHCHAR)) != NULL) {
                 *slash = SLASHCHAR;             // convert slashes
@@ -421,6 +423,8 @@ ShellW(const wchar_t *shell, const wchar_t *cmd,
         assert(pwsh >= 0 && pwsh <= 2);
         if (pwsh) {
             unsigned idx = 0;
+
+            args.flags |= W32_SPAWNQUOTEARGS;
 
             slash = shname - 1;
             while ((slash = wcschr(slash + 1, XSLASHCHAR)) != NULL) {

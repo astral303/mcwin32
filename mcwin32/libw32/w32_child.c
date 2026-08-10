@@ -73,10 +73,14 @@ static BOOL             SendCloseMessage(HANDLE hProc);
 static BOOL             WASNOT_ENOENT(void);
 
 static int              BuildVectorsA(win32_spawn_t *args, char **argblk, char **envblk);
-static char *           BuildArgA(const char *cmd, const char **argv);
+static char *           BuildArgA(const char *cmd, const char **argv, unsigned flags);
+static size_t           QuotedArgLengthA(const char *arg);
+static char *           AppendQuotedArgA(char *cursor, const char *arg);
 static char *           BuildEnvA(const char **envv);
 static int              BuildVectorsW(win32_spawnw_t *args, wchar_t **argblk, wchar_t **envblk);
-static wchar_t *        BuildArgW(const wchar_t *cmd, const wchar_t **argv);
+static wchar_t *        BuildArgW(const wchar_t *cmd, const wchar_t **argv, unsigned flags);
+static size_t           QuotedArgLengthW(const wchar_t *arg);
+static wchar_t *        AppendQuotedArgW(wchar_t *cursor, const wchar_t *arg);
 static wchar_t *        BuildEnvW(const wchar_t **envv);
 
 static const char *     GetpathA(const char *src, char *dst, unsigned maxlen);
@@ -1146,7 +1150,7 @@ BuildVectorsA(win32_spawn_t *args, char **argblk, char **envblk)
 {
     *envblk = NULL;
 
-    if (NULL == (*argblk = BuildArgA(args->cmd, args->argv))) {
+    if (NULL == (*argblk = BuildArgA(args->cmd, args->argv, args->flags))) {
         return FALSE;
     }
 
@@ -1162,22 +1166,90 @@ BuildVectorsA(win32_spawn_t *args, char **argblk, char **envblk)
 }
 
 
+static size_t
+QuotedArgLengthA(const char *arg)
+{
+    size_t length = 2;                          /* surrounding quotes */
+
+    while (*arg) {
+        size_t backslashes = 0;
+
+        while (*arg == '\\') {
+            ++backslashes;
+            ++arg;
+        }
+
+        if (*arg == '"') {
+            length += (backslashes * 2) + 2;    /* escaped slashes, backslash, quote */
+            ++arg;
+        } else if (*arg == '\0') {
+            length += backslashes * 2;          /* escape slashes before closing quote */
+        } else {
+            length += backslashes + 1;
+            ++arg;
+        }
+    }
+
+    return length;
+}
+
+
 static char *
-BuildArgA(const char *cmd, const char **argv)
+AppendQuotedArgA(char *cursor, const char *arg)
+{
+    *cursor++ = '"';
+    for (;;) {
+        size_t backslashes = 0;
+        size_t count;
+
+        while (*arg == '\\') {
+            ++backslashes;
+            ++arg;
+        }
+
+        if (*arg == '\0') {
+            for (count = 0; count < backslashes * 2; ++count)
+                *cursor++ = '\\';
+            break;
+        }
+        if (*arg == '"') {
+            for (count = 0; count < (backslashes * 2) + 1; ++count)
+                *cursor++ = '\\';
+            *cursor++ = *arg++;
+        } else {
+            for (count = 0; count < backslashes; ++count)
+                *cursor++ = '\\';
+            *cursor++ = *arg++;
+        }
+    }
+    *cursor++ = '"';
+
+    return cursor;
+}
+
+
+static char *
+BuildArgA(const char *cmd, const char **argv, unsigned flags)
 {
     const char * const *vp;
     char *ret;
-    int len;
+    size_t len;
 
     /*
      *  Allocate space for environment strings, count the number of bytes
      *  in the environment strings including nulls between strings
      */
     if (cmd) {
-        len = (int)strlen(cmd) +  1 /*nul*/;
+        len = strlen(cmd) +  1 /*nul*/;
         assert(NULL == argv);
+    } else if (flags & W32_SPAWNQUOTEARGS) {
+        int index;
+
+        for (vp = argv, len = 2, index = 0; *vp; ++vp, ++index) {
+            len += (index == 0 ? strlen(*vp) + 2 : QuotedArgLengthA(*vp)) + 1;
+        }
     } else {
-        for (vp = argv, len = 2 /*quotes*/ + 2 /*delim*/; *vp; len += (int)strlen(*vp++) + 1 /*nul*/)
+        for (vp = argv, len = 2 /*quotes*/ + 2 /*delim*/; *vp; len += strlen(*vp++) + 1 /*nul*/)
             /**/;
     }
 
@@ -1215,6 +1287,8 @@ BuildArgA(const char *cmd, const char **argv)
                     *cursor++ = ('/' == *arg ? '\\' : *arg);
                     ++arg;
                 }
+            } else if (flags & W32_SPAWNQUOTEARGS) {
+                cursor = AppendQuotedArgA(cursor, arg);
             } else {
                 strcpy(cursor, arg);
                 cursor += strlen(arg);
@@ -1289,7 +1363,7 @@ BuildVectorsW(win32_spawnw_t *args, wchar_t **argblk,  wchar_t **envblk)
 {
     *envblk = NULL;
 
-    if (NULL == (*argblk = BuildArgW(args->cmd, args->argv))) {
+    if (NULL == (*argblk = BuildArgW(args->cmd, args->argv, args->flags))) {
         return FALSE;
     }
 
@@ -1305,22 +1379,90 @@ BuildVectorsW(win32_spawnw_t *args, wchar_t **argblk,  wchar_t **envblk)
 }
 
 
+static size_t
+QuotedArgLengthW(const wchar_t *arg)
+{
+    size_t length = 2;                          /* surrounding quotes */
+
+    while (*arg) {
+        size_t backslashes = 0;
+
+        while (*arg == L'\\') {
+            ++backslashes;
+            ++arg;
+        }
+
+        if (*arg == L'"') {
+            length += (backslashes * 2) + 2;    /* escaped slashes, backslash, quote */
+            ++arg;
+        } else if (*arg == L'\0') {
+            length += backslashes * 2;          /* escape slashes before closing quote */
+        } else {
+            length += backslashes + 1;
+            ++arg;
+        }
+    }
+
+    return length;
+}
+
+
 static wchar_t *
-BuildArgW(const wchar_t *cmd, const wchar_t **argv)
+AppendQuotedArgW(wchar_t *cursor, const wchar_t *arg)
+{
+    *cursor++ = L'"';
+    for (;;) {
+        size_t backslashes = 0;
+        size_t count;
+
+        while (*arg == L'\\') {
+            ++backslashes;
+            ++arg;
+        }
+
+        if (*arg == L'\0') {
+            for (count = 0; count < backslashes * 2; ++count)
+                *cursor++ = L'\\';
+            break;
+        }
+        if (*arg == L'"') {
+            for (count = 0; count < (backslashes * 2) + 1; ++count)
+                *cursor++ = L'\\';
+            *cursor++ = *arg++;
+        } else {
+            for (count = 0; count < backslashes; ++count)
+                *cursor++ = L'\\';
+            *cursor++ = *arg++;
+        }
+    }
+    *cursor++ = L'"';
+
+    return cursor;
+}
+
+
+static wchar_t *
+BuildArgW(const wchar_t *cmd, const wchar_t **argv, unsigned flags)
 {
     const wchar_t * const *vp;
     wchar_t *ret;
-    int len;
+    size_t len;
 
     /*
      *  Allocate space for environment strings, count the number of bytes
      *  in the environment strings including nulls between strings
      */
     if (cmd) {
-        len = (int)wcslen(cmd) +  1 /*nul*/;
+        len = wcslen(cmd) +  1 /*nul*/;
         assert(NULL == argv);
+    } else if (flags & W32_SPAWNQUOTEARGS) {
+        int index;
+
+        for (vp = argv, len = 2, index = 0; *vp; ++vp, ++index) {
+            len += (index == 0 ? wcslen(*vp) + 2 : QuotedArgLengthW(*vp)) + 1;
+        }
     } else {
-        for (vp = argv, len = 2 /*quotes*/ + 2 /*delim*/; *vp; len += (int)wcslen(*vp++) + 1 /*nul*/)
+        for (vp = argv, len = 2 /*quotes*/ + 2 /*delim*/; *vp; len += wcslen(*vp++) + 1 /*nul*/)
             /**/;
     }
 
@@ -1358,6 +1500,8 @@ BuildArgW(const wchar_t *cmd, const wchar_t **argv)
                     *cursor++ = ('/' == *arg ? '\\' : *arg);
                     ++arg;
                 }
+            } else if (flags & W32_SPAWNQUOTEARGS) {
+                cursor = AppendQuotedArgW(cursor, arg);
             } else {
                 wcscpy(cursor, arg);
                 cursor += wcslen(arg);

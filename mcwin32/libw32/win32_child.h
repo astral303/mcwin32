@@ -46,6 +46,7 @@ typedef struct win32_spawn {
     const char *        dir;
 #define W32_SPAWNDETACHED               0x01
 #define W32_SWHIDE                      0x02    /* hide otherwise show child window */
+#define W32_SPAWNQUOTEARGS               0x04    /* preserve argv boundaries for CRT parsing */
     unsigned            flags;
     unsigned long       _dwFlags;               /* reserved */
     unsigned long       _dwProcessId;           /* reserved */
