@@ -74,6 +74,35 @@ static input_colors_t command_colors;
 /*** file scope functions ************************************************************************/
 /* --------------------------------------------------------------------------------------------- */
 
+#if defined(WIN32)
+static char *
+command_quote_powershell (const char *text)
+{
+    GString *quoted_text;
+
+    if (text == NULL || *text == '\0')
+        return NULL;
+
+    /* PowerShell doubles apostrophes inside single-quoted literals. The command-line
+       handler consumes percent directives, so duplicate literal percent signs. */
+    quoted_text = g_string_sized_new (strlen (text) + 2);
+    g_string_append_c (quoted_text, '\'');
+    for (; *text != '\0'; text++)
+    {
+        if (*text == '\'')
+            g_string_append_c (quoted_text, '\'');
+        else if (*text == '%')
+            g_string_append_c (quoted_text, '%');
+        g_string_append_c (quoted_text, *text);
+    }
+    g_string_append_c (quoted_text, '\'');
+
+    return g_string_free (quoted_text, FALSE);
+}
+#endif /* WIN32 */
+
+/* --------------------------------------------------------------------------------------------- */
+
 /** Handle Enter on the command line
  *
  * @param lc_cmdline string for handling
@@ -250,7 +279,12 @@ command_insert (WInput *in, const char *text, gboolean insert_extra_space)
 {
     char *quoted_text;
 
-    quoted_text = name_quote (text, TRUE);
+#if defined(WIN32)
+    if (mc_global.shell != NULL && mc_global.shell->type == SHELL_POWER)
+        quoted_text = command_quote_powershell (text);
+    else
+#endif /* WIN32 */
+        quoted_text = name_quote (text, TRUE);
     if (quoted_text != NULL)
     {
         input_insert (in, quoted_text, insert_extra_space);
