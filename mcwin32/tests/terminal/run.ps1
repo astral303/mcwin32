@@ -36,6 +36,7 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 
 $frameworkRoot = Join-Path $PSScriptRoot 'framework'
 Import-Module (Join-Path $frameworkRoot 'Assertions.psm1') -Force
+Import-Module (Join-Path $frameworkRoot 'JUnit.psm1') -Force
 Import-Module (Join-Path $frameworkRoot 'McTerminalHarness.psm1') -Force
 
 function Get-McTerminalScenarios {
@@ -84,6 +85,23 @@ function Test-McScenarioNameMatch {
         }
     }
     return $false
+}
+
+function Expand-McTerminalSelectionPattern {
+    param(
+        [string[]] $Value = @()
+    )
+
+    return @(
+        foreach ($entry in @($Value)) {
+            foreach ($part in $entry.Split(',')) {
+                $pattern = $part.Trim()
+                if (-not [string]::IsNullOrWhiteSpace($pattern)) {
+                    $pattern
+                }
+            }
+        }
+    )
 }
 
 function Select-McTerminalScenarios {
@@ -146,8 +164,10 @@ function Remove-McSuccessfulScenarioArtifacts {
     Remove-Item -LiteralPath $scenarioFullPath -Recurse -Force -ErrorAction Stop
 }
 
-$allScenarios = Get-McTerminalScenarios
-$selectedScenarios = Select-McTerminalScenarios -Scenarios $allScenarios
+$Name = @(Expand-McTerminalSelectionPattern -Value $Name)
+$Tag = @(Expand-McTerminalSelectionPattern -Value $Tag)
+$allScenarios = @(Get-McTerminalScenarios)
+$selectedScenarios = @(Select-McTerminalScenarios -Scenarios $allScenarios)
 
 if ($List) {
     $allScenarios |
@@ -183,6 +203,7 @@ $runId = '{0}-{1}-{2}' -f (
     $PID,
     [guid]::NewGuid().ToString('N').Substring(0, 8)
 )
+$runStartedAtUtc = [DateTime]::UtcNow
 $runRoot = Join-Path $ArtifactRoot $runId
 [void] (New-Item -ItemType Directory -Path $runRoot -ErrorAction Stop)
 
@@ -203,6 +224,11 @@ try {
     }
 
     foreach ($scenario in $selectedScenarios) {
+        $scenarioData = if ($scenario.PSObject.Properties.Name -contains 'Data') {
+            $scenario.Data
+        } else {
+            $null
+        }
         $safeScenarioName = $scenario.Name -replace '[^A-Za-z0-9._-]', '-'
         $scenarioDirectory = Join-Path $runRoot $safeScenarioName
         $profileRoot = Join-Path $scenarioDirectory 'profile'
@@ -228,6 +254,7 @@ try {
         $contextRecord = [ordered] @{
             Scenario = $scenario.Name
             Tags = @($scenario.Tags)
+            Data = $scenarioData
             McPath = $McPath
             BuildType = $BuildType
             ShellMode = $ShellMode
@@ -249,7 +276,7 @@ try {
 
         try {
             $scenarioAction = $scenario.Run
-            & $scenarioAction $context
+            & $scenarioAction $context $scenarioData
         }
         catch {
             $status = 'Failed'
@@ -268,6 +295,7 @@ try {
 
         $result = [pscustomobject] @{
             Name = $scenario.Name
+            Data = $scenarioData
             Status = $status
             DurationMilliseconds = $stopwatch.ElapsedMilliseconds
             Failure = $failureMessage
@@ -300,7 +328,19 @@ try {
         (ConvertTo-Json -InputObject ($results.ToArray()) -Depth 6),
         [Text.UTF8Encoding]::new($false)
     )
+    $junitPath = Join-Path $runRoot 'junit.xml'
+    Write-McJUnitReport `
+        -Results $results.ToArray() `
+        -Path $junitPath `
+        -StartedAtUtc $runStartedAtUtc `
+        -SuiteProperties ([ordered] @{
+            BuildType = $BuildType
+            McPath = $McPath
+            ShellMode = $ShellMode
+            ShellPath = if ($ShellMode -eq 'Unset') { $null } else { $resolvedShellPath }
+        })
     Write-Host "Results: $resultsPath"
+    Write-Host "JUnit:  $junitPath"
 }
 finally {
     if ($lockTaken) {

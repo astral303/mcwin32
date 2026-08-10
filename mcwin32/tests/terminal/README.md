@@ -37,7 +37,16 @@ pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
     -BuildType Release
 ```
 
-`-Name` accepts PowerShell wildcard patterns and can be repeated. `-Tag` selects scenarios having any requested tag. The process exits nonzero when any selected scenario fails.
+`-Name` accepts wildcard patterns and comma-separated pattern lists. `-Tag` accepts comma-separated tags and selects scenarios having any requested tag. The process exits nonzero when any selected scenario fails.
+
+The filtered Unicode viewer scenario is an opt-in known-failure diagnostic:
+
+```powershell
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name viewer.filtered.unicode-spaced-dir.unicode-spaced-file
+```
+
+It records a pre-existing boundary where non-ASCII filename bytes from a generated extension script do not round-trip through the bundled BusyBox shell. Raw F3 and PowerShell Unicode scenarios remain enabled controls. Keeping the failing cell selectable makes a later encoding fix reproducible without making the ordinary space-path suite fail for an unrelated defect.
 
 The optional ignored `mise.local.toml` may expose equivalent shortcuts:
 
@@ -69,7 +78,7 @@ Each launch writes the requested shell mode, exact `SHELL` value, PowerShell hos
 
 ## Artifacts and failures
 
-Each run creates a uniquely named directory under `%TEMP%\mcwin32-terminal-tests` unless `-ArtifactRoot` overrides it. `results.json` always remains at the run root.
+Each run creates a uniquely named directory under `%TEMP%\mcwin32-terminal-tests` unless `-ArtifactRoot` overrides it. `results.json` and `junit.xml` always remain at the run root. The JSON file preserves the complete scenario data. The JUnit-compatible XML uses the common `testsuites`/`testsuite`/`testcase` structure for CI visualization and exposes retained artifact directories as attachment properties.
 
 Passing scenario directories are removed by default. `-KeepArtifacts` retains them. Failed scenarios are always retained and include:
 

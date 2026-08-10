@@ -19,6 +19,24 @@ function Assert-McTextContains {
     }
 }
 
+function Assert-McTextNotContains {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Actual,
+
+        [Parameter(Mandatory)]
+        [string] $Unexpected,
+
+        [string] $Because = 'the unexpected terminal state should not be present'
+    )
+
+    if ($Actual.Contains($Unexpected)) {
+        throw "Did not expect text '$Unexpected' because $Because."
+    }
+}
+
 function Assert-McEqual {
     [CmdletBinding()]
     param(
@@ -58,6 +76,7 @@ function Assert-McFileContent {
 
 Export-ModuleMember -Function @(
     'Assert-McTextContains',
+    'Assert-McTextNotContains',
     'Assert-McEqual',
     'Assert-McFileContent'
 )

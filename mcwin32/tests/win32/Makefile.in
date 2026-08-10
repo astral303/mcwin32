@@ -1,0 +1,74 @@
+# -*- mode: mak; indent-tabs-mode: t; tab-width: 8 -*-
+# Native Windows regression tests.
+
+@SET_MAKE@
+ROOT=		@abs_top_builddir@
+
+E=
+O=		.o
+A=		.a
+LP=		lib
+
+CC=		@CC@
+RM=		@RM@
+MKDIR_P=	@MKDIR_P@
+LIBTOOL=	@LIBTOOL@
+
+ifeq ("$(BUILD_TYPE)","")
+BUILD_TYPE=	debug
+MAKEFLAGS+=	BUILD_TYPE=debug
+endif
+D_INC=		$(ROOT)/include
+D_LIB=		$(ROOT)/lib@TOOLCHAINEXT@/$(BUILD_TYPE)
+D_OBJ=		$(ROOT)/obj@TOOLCHAINEXT@/$(BUILD_TYPE)/tests/win32
+
+CFLAGS=		@CFLAGS@
+CWARN=		@CWARN@
+CDEBUG=		@CDEBUG@
+CRELEASE=	@CRELEASE@
+LDDEBUG=	@LDDEBUG@
+LDRELEASE=	@LDRELEASE@
+
+CINCLUDE=	-I$(D_INC) -I$(ROOT)/libw32 @CINCLUDE@
+CEXTRA=		@DEFS@ -DLIBW32_STATIC
+
+ifeq ("$(BUILD_TYPE)","release")
+CFLAGS+=	$(CRELEASE) $(CWARN) $(CINCLUDE) $(CEXTRA)
+LDFLAGS=	$(LDRELEASE) @LDFLAGS@
+else
+CFLAGS+=	$(CDEBUG) $(CWARN) $(CINCLUDE) $(CEXTRA)
+LDFLAGS=	$(LDDEBUG) @LDFLAGS@
+endif
+
+LDLIBS=		/link /LIBPATH:$(D_LIB) @EXTRALIBS@
+W32LIB=		$(D_LIB)/$(LP)w32_static$(A)
+
+PROBE=		$(D_OBJ)/pwsh$(E)
+TEST=		$(D_OBJ)/w32_shell_test$(E)
+PROBEOBJ=	$(D_OBJ)/shell_argv_probe$(O)
+TESTOBJ=	$(D_OBJ)/w32_shell_test$(O)
+
+.PHONY:		build check clean
+build:		$(PROBE) $(TEST)
+
+check:		build
+		$(TEST) $(PROBE)
+
+$(PROBE):	$(D_OBJ)/.created $(PROBEOBJ)
+		$(LIBTOOL) --mode=link $(CC) $(LDFLAGS) -o $@ $(PROBEOBJ) $(LDLIBS)
+
+$(TEST):	$(D_OBJ)/.created $(TESTOBJ) $(W32LIB)
+		$(LIBTOOL) --mode=link $(CC) $(LDFLAGS) -o $@ $(TESTOBJ) $(W32LIB) $(LDLIBS)
+
+$(D_OBJ)/.created:
+		@$(MKDIR_P) $(@D)
+		@echo "do not delete, managed directory" > $@
+
+$(D_OBJ)/%$(O):	%.c
+		$(CC) $(CFLAGS) -o $@ -c $<
+
+clean:
+		-@$(LIBTOOL) --mode=clean $(RM) $(PROBEOBJ) $(TESTOBJ) $(PROBE) $(TEST)
+		-@$(RM) -f $(D_OBJ)/.created
+
+#end

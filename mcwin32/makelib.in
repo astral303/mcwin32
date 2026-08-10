@@ -101,6 +101,7 @@ $PACKAGE_FILE	= 'package.h';
 	'diff',
 	'mandoc',
 	'apps',
+	'tests/win32',
 	'autoupdater'
 	);
 

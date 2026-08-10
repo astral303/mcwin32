@@ -52,7 +52,7 @@ setup (void)
 
     mc_global.mc_run_mode = MC_RUN_FULL;
     current_panel = g_new0 (WPanel, 1);
-    current_panel->cwd_vpath = vfs_path_from_str ("/home");
+    current_panel->cwd_vpath = vfs_path_from_str ("/home/mc dir");
     current_panel->dir.size = DIR_LIST_MIN_SIZE;
     current_panel->dir.list = g_new0 (file_entry_t, current_panel->dir.size);
     current_panel->dir.len = 0;
@@ -95,7 +95,7 @@ MC_EXT_FILENAME=/tmp/blabla.txt\n\
 export MC_EXT_FILENAME\n\
 MC_EXT_BASENAME=selected\\ file.txt\n\
 export MC_EXT_BASENAME\n\
-MC_EXT_CURRENTDIR=/home\n\
+MC_EXT_CURRENTDIR=/home/mc\ dir\n\
 export MC_EXT_CURRENTDIR\n\
 MC_EXT_SELECTED=\"selected\\ file.txt\"\n\
 export MC_EXT_SELECTED\n\

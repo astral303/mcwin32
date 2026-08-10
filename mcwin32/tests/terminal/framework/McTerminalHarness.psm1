@@ -6,6 +6,7 @@ Import-Module $captureModulePath -Force
 
 $script:VirtualKeys = @{
     Backspace = 0x08
+    End = 0x23
     Enter = 0x0D
     Escape = 0x1B
     F3 = 0x72
@@ -100,6 +101,50 @@ function Wait-McTerminalPath {
     throw "Timed out waiting for file '$Path'."
 }
 
+function Resolve-McTerminalWorkingDirectory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Context,
+
+        [AllowEmptyString()]
+        [string] $WorkingDirectory = ''
+    )
+
+    $candidate = if ([string]::IsNullOrWhiteSpace($WorkingDirectory)) {
+        $Context.FixtureRoot
+    } else {
+        $WorkingDirectory
+    }
+    $directory = Get-Item -LiteralPath $candidate -Force -ErrorAction Stop
+    if (-not $directory.PSIsContainer) {
+        throw "Terminal working directory is not a directory: '$candidate'."
+    }
+
+    $fixtureRoot = [IO.Path]::GetFullPath($Context.FixtureRoot).TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar
+    )
+    $resolvedDirectory = [IO.Path]::GetFullPath($directory.FullName).TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar
+    )
+    $fixturePrefix = $fixtureRoot + [IO.Path]::DirectorySeparatorChar
+    $isFixtureRoot = $resolvedDirectory.Equals(
+        $fixtureRoot,
+        [StringComparison]::OrdinalIgnoreCase
+    )
+    $isFixtureChild = $resolvedDirectory.StartsWith(
+        $fixturePrefix,
+        [StringComparison]::OrdinalIgnoreCase
+    )
+    if (-not $isFixtureRoot -and -not $isFixtureChild) {
+        throw "Terminal working directory must be inside fixture root '$fixtureRoot': '$resolvedDirectory'."
+    }
+
+    return $resolvedDirectory
+}
+
 function Invoke-McArgumentListProcess {
     [CmdletBinding()]
     param(
@@ -140,6 +185,9 @@ function Start-McTerminalSession {
         [Parameter(Mandatory)]
         [object] $Context,
 
+        [AllowEmptyString()]
+        [string] $WorkingDirectory = '',
+
         [ValidateRange(40, 500)]
         [int] $Columns = 120,
 
@@ -147,6 +195,9 @@ function Start-McTerminalSession {
         [int] $Rows = 40
     )
 
+    $WorkingDirectory = Resolve-McTerminalWorkingDirectory `
+        -Context $Context `
+        -WorkingDirectory $WorkingDirectory
     $sessionId = [guid]::NewGuid().ToString('N')
     $windowTitle = "mcwin32-test-$PID-$sessionId"
     $sessionDirectory = Join-Path $Context.ArtifactDirectory "session-$sessionId"
@@ -167,20 +218,23 @@ function Start-McTerminalSession {
         '-NoExit',
         '-File', $launcherPath,
         '-McPath', $Context.McPath,
-        '-FixturePath', $Context.FixtureRoot,
+        '-WorkingDirectory', $WorkingDirectory,
         '-ProfileRoot', $Context.ProfileRoot,
         '-ProcessIdPath', $processIdPath,
         '-ExitCodePath', $exitCodePath,
         '-EnvironmentPath', $environmentPath,
-        '-ShellMode', $Context.ShellMode,
-        '-ShellPath', $Context.ShellPath
+        '-ShellMode', $Context.ShellMode
     )
+    if ($Context.ShellMode -ne 'Unset') {
+        $arguments += @('-ShellPath', $Context.ShellPath)
+    }
 
     Write-McTerminalEvent -Context $Context -Name 'session.launching' -Details @{
         WindowTitle = $windowTitle
         McPath = $Context.McPath
         ShellMode = $Context.ShellMode
         ShellPath = $Context.ShellPath
+        WorkingDirectory = $WorkingDirectory
     }
 
     $terminalExitCode = Invoke-McArgumentListProcess `
@@ -207,6 +261,7 @@ function Start-McTerminalSession {
         $session = [pscustomobject] @{
             Context = $Context
             ArtifactDirectory = $sessionDirectory
+            WorkingDirectory = $WorkingDirectory
             WindowTitle = $windowTitle
             Window = $window
             Terminal = $terminal
@@ -294,7 +349,7 @@ function Get-McKeyAction {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Backspace', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [ValidateSet('Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
@@ -352,7 +407,7 @@ function Send-McTerminalKey {
         [object] $Session,
 
         [Parameter(Mandatory)]
-        [ValidateSet('Backspace', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [ValidateSet('Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
@@ -385,6 +440,30 @@ function Save-McTerminalCapture {
     return $text
 }
 
+function Save-McTerminalDiagnosticCapture {
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [string] $Reason
+    )
+
+    $captureName = '{0}-{1}' -f $Reason, [guid]::NewGuid().ToString('N').Substring(0, 8)
+    try {
+        Save-McTerminalCapture -Session $Session -Name $captureName | Out-Null
+    }
+    catch {
+        Write-McTerminalEvent `
+            -Context $Session.Context `
+            -Name 'capture.diagnostic-failed' `
+            -Details @{
+                Reason = $Reason
+                Error = $_.Exception.Message
+            }
+    }
+}
+
 function Wait-McTerminalSessionText {
     [CmdletBinding()]
     param(
@@ -398,10 +477,38 @@ function Wait-McTerminalSessionText {
         [TimeSpan] $Timeout
     )
 
-    return Wait-McTerminalText `
-        -Terminal $Session.Terminal `
-        -Needle $Needle `
-        -Timeout $Timeout
+    try {
+        return Wait-McTerminalText `
+            -Terminal $Session.Terminal `
+            -Needle $Needle `
+            -Timeout $Timeout
+    }
+    catch {
+        Save-McTerminalDiagnosticCapture -Session $Session -Reason 'text-wait-timeout'
+        throw
+    }
+}
+
+function Wait-McTerminalSessionPath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [string] $Path,
+
+        [Parameter(Mandatory)]
+        [TimeSpan] $Timeout
+    )
+
+    try {
+        Wait-McTerminalPath -Path $Path -Timeout $Timeout
+    }
+    catch {
+        Save-McTerminalDiagnosticCapture -Session $Session -Reason 'path-wait-timeout'
+        throw
+    }
 }
 
 function Wait-McTerminalSessionExit {
@@ -491,6 +598,18 @@ function ConvertTo-McPowerShellLiteral {
     return "'$($Value.Replace("'", "''"))'"
 }
 
+function ConvertTo-McPowerShellDoubleQuotedLiteral {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    $escapedValue = $Value.Replace('`', '``').Replace('$', '`$').Replace('"', '`"')
+    return '"' + $escapedValue + '"'
+}
+
 Export-ModuleMember -Function @(
     'Write-McTerminalEvent',
     'Resolve-McTerminalShellPath',
@@ -500,8 +619,10 @@ Export-ModuleMember -Function @(
     'Send-McTerminalKey',
     'Save-McTerminalCapture',
     'Wait-McTerminalSessionText',
+    'Wait-McTerminalSessionPath',
     'Wait-McTerminalSessionExit',
     'Stop-McTerminalSession',
     'Stop-McTerminalSessions',
-    'ConvertTo-McPowerShellLiteral'
+    'ConvertTo-McPowerShellLiteral',
+    'ConvertTo-McPowerShellDoubleQuotedLiteral'
 )

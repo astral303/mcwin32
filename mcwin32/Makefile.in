@@ -127,8 +127,8 @@ endif
 
 ifeq ("$(BUILD_TYPE)","")	#default
 
-.PHONY:				help clean vclean build package
-help clean vclean build package:
+.PHONY:				help clean vclean build test package
+help clean vclean build test package:
 ifneq ("$(word 1,$(MAKECMDGOALS))","debug")
 ifneq ("$(word 1,$(MAKECMDGOALS))","release")
 	@$(BUSYBOX) echo -n -e '\
@@ -144,6 +144,7 @@ ifneq ("$(word 1,$(MAKECMDGOALS))","release")
 		| Targets: \n\
 		|\n\
 		|	build   - build everything. \n\
+		|	test    - build and run native Windows regression tests. \n\
 		|	package - build package. \n\
 		|	clean   - delete everything which can be remade. \n\
 		|	vclean  - delete all. \n\
@@ -843,6 +844,10 @@ VPATH	= ./src
 .PHONY:				build directories artifacts targets configuration gettext
 build:				directories artifacts targets configuration gettext import
 
+.PHONY:				test
+test:				$(LW)w32$(A)
+		$(MAKE) -C tests/win32 check
+
 .PHONY:				help
 help:
 	@$(BUSYBOX) echo -e '\
@@ -855,6 +860,7 @@ help:
 		| Targets: \n\
 		|\n\
 		|	build   - build everything. \n\
+		|	test    - build and run native Windows regression tests. \n\
 		|	package - build all packages. \n\
 		|	clean   - delete everything which can be remade. \n\
 		|	help    - command line usage. \n\
@@ -977,6 +983,7 @@ clean:
 		$(MAKE) -C libz clean
 		$(MAKE) -C libw32 clean
 		$(MAKE) -C apps clean
+		$(MAKE) -C tests/win32 clean
 		$(MAKE) -C diff clean
 		$(MAKE) -C mandoc clean
 		$(MAKE) -C src/kbtest clean

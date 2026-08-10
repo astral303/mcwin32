@@ -4,7 +4,7 @@ param(
     [string] $McPath,
 
     [Parameter(Mandatory)]
-    [string] $FixturePath,
+    [string] $WorkingDirectory,
 
     [Parameter(Mandatory)]
     [string] $ProfileRoot,
@@ -47,7 +47,7 @@ try {
         }
     }
 
-    Set-Location -LiteralPath $FixturePath
+    Set-Location -LiteralPath $WorkingDirectory
 
     $hostPath = (Get-Process -Id $PID -ErrorAction Stop).Path
     $environment = [ordered] @{
@@ -58,6 +58,7 @@ try {
         ProfileRoot = $ProfileRoot
         ShellMode = $ShellMode
         Shell = if (Test-Path Env:SHELL) { $env:SHELL } else { $null }
+        ComSpec = $env:ComSpec
         StartedAtUtc = [DateTime]::UtcNow.ToString('O')
     }
 
@@ -68,7 +69,7 @@ try {
         [Text.UTF8Encoding]::new($false)
     )
 
-    & $McPath $FixturePath $FixturePath
+    & $McPath
     $exitCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
 }
 catch {
