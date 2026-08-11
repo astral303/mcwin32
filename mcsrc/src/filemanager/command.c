@@ -75,13 +75,30 @@ static input_colors_t command_colors;
 /* --------------------------------------------------------------------------------------------- */
 
 #if defined(WIN32)
+static gboolean
+command_is_powershell_bare_argument_safe (const char *text)
+{
+    const unsigned char *current;
+
+    for (current = (const unsigned char *) text; *current != '\0'; current++)
+        if (!g_ascii_isalnum (*current) && strchr ("_-.:/\\", *current) == NULL)
+            return FALSE;
+
+    return TRUE;
+}
+
+/* --------------------------------------------------------------------------------------------- */
+
 static char *
-command_quote_powershell (const char *text)
+command_format_powershell_argument (const char *text)
 {
     GString *quoted_text;
 
     if (text == NULL || *text == '\0')
         return NULL;
+
+    if (command_is_powershell_bare_argument_safe (text))
+        return g_strdup (text);
 
     /* PowerShell doubles apostrophes inside single-quoted literals. The command-line
        handler consumes percent directives, so duplicate literal percent signs. */
@@ -266,7 +283,7 @@ command_set_default_colors (void)
 
 /* --------------------------------------------------------------------------------------------- */
 /**
- * Insert quoted text in input line.  The function is meant for the
+ * Insert shell-formatted text in input line.  The function is meant for the
  * command line, so the percent sign is quoted as well.
  *
  * @param in WInput object
@@ -277,18 +294,18 @@ command_set_default_colors (void)
 void
 command_insert (WInput *in, const char *text, gboolean insert_extra_space)
 {
-    char *quoted_text;
+    char *formatted_text;
 
 #if defined(WIN32)
     if (mc_global.shell != NULL && mc_global.shell->type == SHELL_POWER)
-        quoted_text = command_quote_powershell (text);
+        formatted_text = command_format_powershell_argument (text);
     else
 #endif /* WIN32 */
-        quoted_text = name_quote (text, TRUE);
-    if (quoted_text != NULL)
+        formatted_text = name_quote (text, TRUE);
+    if (formatted_text != NULL)
     {
-        input_insert (in, quoted_text, insert_extra_space);
-        g_free (quoted_text);
+        input_insert (in, formatted_text, insert_extra_space);
+        g_free (formatted_text);
     }
 }
 

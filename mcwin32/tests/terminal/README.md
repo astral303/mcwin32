@@ -23,11 +23,13 @@ The suite contains independent scenario packs. The default run omits packs and c
 | --- | --- |
 | `harness.*` | Launch/capture/exit, console input, marker synchronization, and sequential cleanup |
 | `viewer.*` | Raw and extension-filtered F3 over all four plain/spaced directory and filename combinations |
-| `shell.*` | Ctrl+Enter, manually quoted relative paths, and absolute paths over the same four combinations |
+| `shell.*` | Ctrl+Enter filenames, Ctrl+Shift+Enter full paths, Alt+A current directories, and manually entered path controls |
 | `pandoc.*` | Opt-in reproduction using a quoted HTML command and a controlled external-viewer rule |
 | Additional PowerShell cells | Unicode plus spaces, shell metacharacters, apostrophes, and literal percent signs |
 
 Explicit `cmd.exe` and unset-`SHELL` controls are disabled by default because they require matching `-ShellMode` values. A filtered Unicode viewer diagnostic is also opt-in for the known BusyBox script-encoding boundary described below.
+
+The Ctrl+Enter, Ctrl+Shift+Enter, and Alt+A cells record the draft terminal text and the exact PowerShell source submitted by MC. They compare safe bare tokens and whole single-quoted tokens before using `Test-Path -LiteralPath` to prove that PowerShell resolves the intended file or directory. This keeps presentation and execution regressions independently visible in the retained artifacts.
 
 ## Run scenarios directly
 
@@ -86,6 +88,8 @@ The optional ignored `mise.local.toml` may expose equivalent shortcuts:
 mise run terminal-test -- -Name harness.launch-capture-exit
 mise run terminal-check
 mise run terminal-test-x64 -- -Name harness.launch-capture-exit
+mise run terminal-test-x64 -- -Name shell.ctrl-shift-enter.spaced-dir.spaced-file
+mise run terminal-test-x64 -- -Name shell.alt-a.spaced-dir
 mise run terminal-check-x64
 ```
 

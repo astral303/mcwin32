@@ -33,7 +33,7 @@ $pathCases = @(
         Id = 'plain-dir.percent-file'
         DirectoryName = 'plain-dir'
         FileName = '100% ready.mctest'
-        CommandModes = @('CtrlEnter')
+        CommandModes = @('CtrlEnter', 'CtrlShiftEnter')
     }
 )
 
@@ -92,29 +92,92 @@ $shellAction = {
             -Timeout $Context.Timeout | Out-Null
         Send-McTerminalKey -Session $session -Key End
 
-        switch ($Data.CommandMode) {
-            'CtrlEnter' {
-                Send-McTerminalText -Session $session -Text 'if (Test-Path -LiteralPath '
-                Send-McTerminalKey -Session $session -Key Enter -Modifier Ctrl
-                Save-McTerminalCapture -Session $session -Name 'ctrl-enter-draft' | Out-Null
-                Send-McTerminalText `
-                    -Session $session `
-                    -Text ") { $markerStatement }" `
-                    -Submit
+        if ($Data.CommandMode -in @('CtrlEnter', 'CtrlShiftEnter', 'AltA')) {
+            $observedInvocationPath = Join-Path `
+                $Context.ArtifactDirectory `
+                'command-invocation.txt'
+            $commandTemplate = '& {{ param([string] $selectedPath) ' +
+                '[IO.File]::WriteAllText({0}, $MyInvocation.Line); ' +
+                'if (Test-Path -LiteralPath $selectedPath) {{ {1} }} }} '
+            $commandPrefix = $commandTemplate -f (
+                ConvertTo-McPowerShellLiteral -Value $observedInvocationPath
+            ), $markerStatement
+
+            switch ($Data.CommandMode) {
+                'CtrlEnter' {
+                    $selectedPath = $Data.FileName
+                    $keyName = 'Enter'
+                    $keyModifiers = @('Ctrl')
+                    $captureName = 'ctrl-enter-draft'
+                    $shouldInsertExtraSpace = $true
+                }
+                'CtrlShiftEnter' {
+                    $selectedPath = (Join-Path $workingDirectory $Data.FileName).Replace('\', '/')
+                    $keyName = 'Enter'
+                    $keyModifiers = @('Ctrl', 'Shift')
+                    $captureName = 'ctrl-shift-enter-draft'
+                    $shouldInsertExtraSpace = $true
+                }
+                'AltA' {
+                    $selectedPath = $workingDirectory.Replace('\', '/') + '/'
+                    $keyName = 'A'
+                    $keyModifiers = @('Alt')
+                    $captureName = 'alt-a-draft'
+                    $shouldInsertExtraSpace = $false
+                }
+                default {
+                    throw "Unsupported inserted-path command mode '$($Data.CommandMode)'."
+                }
             }
-            'QuotedRelative' {
-                $relativePath = ConvertTo-McPowerShellDoubleQuotedLiteral -Value $Data.FileName
-                $command = "if (Test-Path -LiteralPath $relativePath) { $markerStatement }"
-                Send-McTerminalText -Session $session -Text $command -Submit
+
+            $expectedToken = if ($selectedPath -cmatch '^[-A-Za-z0-9_.:/\\]+$') {
+                $selectedPath
             }
-            'Absolute' {
-                $absolutePath = ConvertTo-McPowerShellDoubleQuotedLiteral `
-                    -Value (Join-Path $workingDirectory $Data.FileName)
-                $command = "if (Test-Path -LiteralPath $absolutePath) { $markerStatement }"
-                Send-McTerminalText -Session $session -Text $command -Submit
+            else {
+                ConvertTo-McPowerShellLiteral -Value $selectedPath
             }
-            default {
-                throw "Unknown shell command mode '$($Data.CommandMode)'."
+            $expectedDelimiter = if ($shouldInsertExtraSpace) { ' ' } else { '' }
+            $expectedInvocation = $commandPrefix + $expectedToken + $expectedDelimiter
+
+            Send-McTerminalText -Session $session -Text $commandPrefix
+            Send-McTerminalKey `
+                -Session $session `
+                -Key $keyName `
+                -Modifier $keyModifiers
+            $draftText = Save-McTerminalCapture -Session $session -Name $captureName
+            if ($Data.CommandMode -eq 'CtrlEnter') {
+                $expectedDraftToken = $expectedToken.Replace('%', '%%')
+                Assert-McTextContains `
+                    -Actual $draftText `
+                    -Expected ('} } ' + $expectedDraftToken) `
+                    -Because 'Ctrl+Enter should insert the expected relative PowerShell token'
+            }
+
+            Send-McTerminalKey -Session $session -Key Enter
+            Wait-McTerminalSessionPath `
+                -Session $session `
+                -Path $observedInvocationPath `
+                -Timeout $Context.Timeout
+            Assert-McFileContent `
+                -Path $observedInvocationPath `
+                -Expected $expectedInvocation
+        }
+        else {
+            switch ($Data.CommandMode) {
+                'QuotedRelative' {
+                    $relativePath = ConvertTo-McPowerShellDoubleQuotedLiteral -Value $Data.FileName
+                    $command = "if (Test-Path -LiteralPath $relativePath) { $markerStatement }"
+                    Send-McTerminalText -Session $session -Text $command -Submit
+                }
+                'Absolute' {
+                    $absolutePath = ConvertTo-McPowerShellDoubleQuotedLiteral `
+                        -Value (Join-Path $workingDirectory $Data.FileName)
+                    $command = "if (Test-Path -LiteralPath $absolutePath) { $markerStatement }"
+                    Send-McTerminalText -Session $session -Text $command -Submit
+                }
+                default {
+                    throw "Unknown shell command mode '$($Data.CommandMode)'."
+                }
             }
         }
 
@@ -142,6 +205,7 @@ $shellAction = {
 
 $commandModes = [ordered] @{
     CtrlEnter = 'ctrl-enter'
+    CtrlShiftEnter = 'ctrl-shift-enter'
     QuotedRelative = 'quoted-relative'
     Absolute = 'absolute'
 }
@@ -167,5 +231,35 @@ foreach ($pathCase in $pathCases) {
             }
             Run = $shellAction
         }
+    }
+}
+
+$directoryCases = @(
+    [pscustomobject] @{
+        Id = 'plain-dir'
+        DirectoryName = 'plain-dir'
+    },
+    [pscustomobject] @{
+        Id = 'spaced-dir'
+        DirectoryName = 'dir name'
+    },
+    [pscustomobject] @{
+        Id = 'unicode-spaced-dir'
+        DirectoryName = 'café dir'
+    }
+)
+
+foreach ($directoryCase in $directoryCases) {
+    [pscustomobject] @{
+        Name = 'shell.alt-a.{0}' -f $directoryCase.Id
+        Tags = @('shell', 'path-space', 'powershell', 'alt-a')
+        DisabledByDefault = $false
+        Data = [pscustomobject] @{
+            CaseId = $directoryCase.Id
+            DirectoryName = $directoryCase.DirectoryName
+            FileName = 'plain.mctest'
+            CommandMode = 'AltA'
+        }
+        Run = $shellAction
     }
 }

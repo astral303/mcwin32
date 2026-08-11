@@ -686,28 +686,40 @@ create_panels (void)
 
 /* --------------------------------------------------------------------------------------------- */
 
+static vfs_path_t *
+midnight_clone_panel_cwd (const WPanel *panel)
+{
+#ifdef HAVE_CHARSET
+    return remove_encoding_from_path (panel->cwd_vpath);
+#else
+    return vfs_path_clone (panel->cwd_vpath);
+#endif
+}
+
+/* --------------------------------------------------------------------------------------------- */
+
 static void
 midnight_put_panel_path (WPanel *panel)
 {
     vfs_path_t *cwd_vpath;
     const char *cwd_vpath_str;
+    GString *path_with_separator;
 
     if (!command_prompt)
         return;
 
-#ifdef HAVE_CHARSET
-    cwd_vpath = remove_encoding_from_path (panel->cwd_vpath);
-#else
-    cwd_vpath = vfs_path_clone (panel->cwd_vpath);
-#endif
+    cwd_vpath = midnight_clone_panel_cwd (panel);
 
     cwd_vpath_str = vfs_path_as_str (cwd_vpath);
+    path_with_separator = g_string_new (cwd_vpath_str);
 
-    command_insert (cmdline, cwd_vpath_str, FALSE);
+    if (path_with_separator->len > 0
+        && !IS_PATH_SEP (path_with_separator->str[path_with_separator->len - 1]))
+        g_string_append (path_with_separator, PATH_SEP_STR);
 
-    if (!IS_PATH_SEP (cwd_vpath_str[strlen (cwd_vpath_str) - 1]))
-        command_insert (cmdline, PATH_SEP_STR, FALSE);
+    command_insert (cmdline, path_with_separator->str, FALSE);
 
+    g_string_free (path_with_separator, TRUE);
     vfs_path_free (cwd_vpath, TRUE);
 }
 
@@ -784,6 +796,38 @@ put_current_selected (void)
         if (fe != NULL)
             command_insert (cmdline, fe->fname->str, TRUE);
     }
+}
+
+/* --------------------------------------------------------------------------------------------- */
+
+/** Insert the full path of the selected file into the input line */
+static void
+put_current_full_selected (void)
+{
+    const file_entry_t *fe;
+    vfs_path_t *cwd_vpath;
+    vfs_path_t *selected_vpath;
+
+    if (!command_prompt)
+        return;
+
+    if (get_current_type () == view_tree)
+    {
+        put_current_selected ();
+        return;
+    }
+
+    fe = panel_current_entry (current_panel);
+    if (fe == NULL)
+        return;
+
+    cwd_vpath = midnight_clone_panel_cwd (current_panel);
+    selected_vpath = vfs_path_append_new (cwd_vpath, fe->fname->str, (char *) NULL);
+
+    command_insert (cmdline, vfs_path_as_str (selected_vpath), TRUE);
+
+    vfs_path_free (selected_vpath, TRUE);
+    vfs_path_free (cwd_vpath, TRUE);
 }
 
 /* --------------------------------------------------------------------------------------------- */
@@ -1189,8 +1233,7 @@ midnight_execute_cmd (Widget *sender, long command)
         put_current_selected ();
         break;
     case CK_PutCurrentFullSelected:
-        midnight_put_panel_path (current_panel);
-        put_current_selected ();
+        put_current_full_selected ();
         break;
     case CK_PutCurrentLink:
         put_current_link ();

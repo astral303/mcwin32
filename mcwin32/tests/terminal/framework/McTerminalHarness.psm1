@@ -5,6 +5,7 @@ $captureModulePath = Join-Path $PSScriptRoot 'Capture.psm1'
 Import-Module $captureModulePath -Force
 
 $script:VirtualKeys = @{
+    A = 0x41
     Backspace = 0x08
     End = 0x23
     Enter = 0x0D
@@ -349,7 +350,7 @@ function Get-McKeyAction {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
@@ -362,6 +363,7 @@ function Get-McKeyAction {
     }
 
     $unicodeCharacter = switch ($Key) {
+        'A' { 0x61 }
         'Backspace' { 0x08 }
         'Enter' { 0x0D }
         'Escape' { 0x1B }
@@ -407,7 +409,7 @@ function Send-McTerminalKey {
         [object] $Session,
 
         [Parameter(Mandatory)]
-        [ValidateSet('Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
