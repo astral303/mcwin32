@@ -22,6 +22,7 @@ The suite contains independent scenario packs. The default run omits packs and c
 | Pack | Coverage |
 | --- | --- |
 | `harness.*` | Launch/capture/exit, console input, marker synchronization, and sequential cleanup |
+| `console.*` | Ctrl+O user-screen restoration, retained shell output, and console geometry |
 | `viewer.*` | Raw and extension-filtered F3 over all four plain/spaced directory and filename combinations |
 | `shell.*` | Ctrl+Enter filenames, Ctrl+Shift+Enter full paths, Alt+A current directories, and manually entered path controls |
 | `pandoc.*` | Opt-in reproduction using a quoted HTML command and a controlled external-viewer rule |
@@ -90,6 +91,7 @@ mise run terminal-check
 mise run terminal-test-x64 -- -Name harness.launch-capture-exit
 mise run terminal-test-x64 -- -Name shell.ctrl-shift-enter.spaced-dir.spaced-file
 mise run terminal-test-x64 -- -Name shell.alt-a.spaced-dir
+mise run terminal-test-x64 -- -Name console.ctrl-o.latest-output-visible -KeepArtifacts
 mise run terminal-check-x64
 ```
 
@@ -170,6 +172,13 @@ Passing scenario directories are removed by default. `-KeepArtifacts` retains th
 - `failure.txt`, launcher errors, and the MC exit code when available;
 - the isolated fixture and profile trees.
 
+Terminal text captures use one of two UI Automation ranges:
+
+- `Document` contains the terminal's exposed screen and scrollback.
+- `Visible` contains only the rows currently visible in the terminal viewport.
+
+The `console.ctrl-o.latest-output-visible` scenario records both ranges before and after a controlled two-line PowerShell command. It also writes `*-console-state.json` files at each transition. Those files contain the console buffer size, viewport rectangle, cursor position, and attributes reported by `GetConsoleScreenBufferInfo`. Together, the text and geometry artifacts distinguish lost output from scrollback, viewport, and MC repaint problems.
+
 Run the disabled failure probe to verify nonzero exit handling and artifact retention:
 
 ```powershell
@@ -213,6 +222,8 @@ Use these scenario rules:
 3. Inject input through `Send-McTerminalText` and `Send-McTerminalKey`; do not use `SendKeys` or foreground-window assumptions.
 4. Put the expected behavior in an assertion with a concrete failure message.
 5. Stop every session in `finally`; the runner performs a second cleanup pass for interrupted scenarios.
+
+Pass `-PrelaunchLines` to `Start-McTerminalSession` when a scenario needs deterministic pre-existing output or scrollback. Add `-CaptureConsoleState`, then call `Save-McConsoleState` at meaningful transitions when the failure could involve the console buffer, viewport, or cursor. Geometry capture is diagnostic and opt-in because each sample starts a helper process.
 
 ## Troubleshooting
 
