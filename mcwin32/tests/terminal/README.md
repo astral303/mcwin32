@@ -9,7 +9,7 @@ This is a modern developer-host harness, not a Windows XP test runner. Windows T
 ## Prerequisites
 
 - Windows Terminal (`wt.exe`) and PowerShell 7 (`pwsh.exe`) must be available on `PATH`.
-- Build the requested mcwin32 configuration before running the suite. From the repository root, use `mise run build-debug` or `mise run build-release` when local mise tasks are configured.
+- Build the requested mcwin32 configuration before running the suite. Local mise workflows use `build-debug` and `build-release` for x86, with `build-debug-x64` and `build-release-x64` as the x64 variants.
 - Keep the desktop session unlocked for the entire run. The test window may be visible, but the input helper does not depend on foreground focus.
 - Do not run two desktop suites concurrently. The runner rejects a second run instead of allowing console attachment to cross between scenarios.
 
@@ -57,7 +57,7 @@ pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
 
 `-Name` accepts wildcard patterns and comma-separated pattern lists. An explicit name can select a scenario that is disabled by default. `-Tag` accepts comma-separated tags and selects scenarios having any requested tag. The process exits nonzero when any selected scenario fails.
 
-`-BuildType` selects `bin.vs170\debug\mc.exe` or `bin.vs170\release\mc.exe`. Use `-McPath` to test another exact build artifact. `-TimeoutSeconds` controls every bounded wait, `-ArtifactRoot` changes the run-output root, and `-KeepArtifacts` retains passing scenario directories. Use longer timeouts only for operations that are genuinely slow.
+`-BuildType` selects `bin.vs170\debug\mc.exe` or `bin.vs170\release\mc.exe`. Use `-McPath` to test another exact build artifact, including an x64 build under `bin.vs170\x64`. `-TimeoutSeconds` controls every bounded wait, `-ArtifactRoot` changes the run-output root, and `-KeepArtifacts` retains passing scenario directories. Use longer timeouts only for operations that are genuinely slow.
 
 The filtered Unicode viewer scenario is an opt-in known-failure diagnostic:
 
@@ -85,9 +85,11 @@ The optional ignored `mise.local.toml` may expose equivalent shortcuts:
 ```powershell
 mise run terminal-test -- -Name harness.launch-capture-exit
 mise run terminal-check
+mise run terminal-test-x64 -- -Name harness.launch-capture-exit
+mise run terminal-check-x64
 ```
 
-`terminal-check` rebuilds the release configuration, runs the noninteractive release checks, executes the default desktop matrix, and finishes with the explicit cmd and unset-`SHELL` controls.
+`terminal-check` rebuilds the x86 release configuration, runs the noninteractive release checks, executes the default desktop matrix, and finishes with the explicit cmd and unset-`SHELL` controls. `terminal-check-x64` performs the same workflow against `bin.vs170\x64\release\mc.exe`.
 
 Local mise configuration is a developer convenience and must not be included in a pull request.
 
@@ -108,7 +110,11 @@ An ignored `mise.local.toml` can expose the equivalent shortcuts:
 ```powershell
 mise run test-native-debug
 mise run test-native-release
+mise run test-native-debug-x64
+mise run test-native-release-x64
 ```
+
+The local x86 and x64 task families use `vcvars32.bat` with `vc2022` and `vcvars64.bat` with `vc2022-x64`, respectively. Their binary and object directories coexist. Switching families automatically regenerates the shared Makefiles for the requested architecture.
 
 The native sources retain the project's Windows XP API target. Passing them on a current developer machine verifies portable behavior, but it does not replace an end-to-end import and runtime check on XP.
 
