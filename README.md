@@ -145,6 +145,8 @@ Aspell:
 The project can be built from source, the method dependent on the target host. 
 See [INSTALL](mcwin32/doc/INSTALL.md) for details, plus working examples are visible within the GitHub workflows.
 
+Native and interactive Windows regression-test workflows are documented in [mcwin32/tests/terminal/README.md](mcwin32/tests/terminal/README.md).
+
     https://github.com/adamyg/mcwin32f/blob/master/.github/workflows/build.yml
    
 For actively supported tool-chains, configuration profiles are available.

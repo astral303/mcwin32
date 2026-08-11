@@ -15,6 +15,20 @@ This is a modern developer-host harness, not a Windows XP test runner. Windows T
 
 The runner sets `MC_PROFILE_ROOT` to a scenario-owned directory. It does not read or modify the normal Midnight Commander profile.
 
+## Coverage
+
+The suite contains independent scenario packs. The default run omits packs and cells marked opt-in:
+
+| Pack | Coverage |
+| --- | --- |
+| `harness.*` | Launch/capture/exit, console input, marker synchronization, and sequential cleanup |
+| `viewer.*` | Raw and extension-filtered F3 over all four plain/spaced directory and filename combinations |
+| `shell.*` | Ctrl+Enter, manually quoted relative paths, and absolute paths over the same four combinations |
+| `pandoc.*` | Opt-in reproduction using a quoted HTML command and a controlled external-viewer rule |
+| Additional PowerShell cells | Unicode plus spaces, shell metacharacters, apostrophes, and literal percent signs |
+
+Explicit `cmd.exe` and unset-`SHELL` controls are disabled by default because they require matching `-ShellMode` values. A filtered Unicode viewer diagnostic is also opt-in for the known BusyBox script-encoding boundary described below.
+
 ## Run scenarios directly
 
 Run these commands from the repository root:
@@ -35,9 +49,15 @@ pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
 pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
     -Tag smoke `
     -BuildType Release
+
+# Run more than one named pattern.
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name 'viewer.raw.*,shell.ctrl-enter.*'
 ```
 
-`-Name` accepts wildcard patterns and comma-separated pattern lists. `-Tag` accepts comma-separated tags and selects scenarios having any requested tag. The process exits nonzero when any selected scenario fails.
+`-Name` accepts wildcard patterns and comma-separated pattern lists. An explicit name can select a scenario that is disabled by default. `-Tag` accepts comma-separated tags and selects scenarios having any requested tag. The process exits nonzero when any selected scenario fails.
+
+`-BuildType` selects `bin.vs170\debug\mc.exe` or `bin.vs170\release\mc.exe`. Use `-McPath` to test another exact build artifact. `-TimeoutSeconds` controls every bounded wait, `-ArtifactRoot` changes the run-output root, and `-KeepArtifacts` retains passing scenario directories. Use longer timeouts only for operations that are genuinely slow.
 
 The filtered Unicode viewer scenario is an opt-in known-failure diagnostic:
 
@@ -48,6 +68,18 @@ pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
 
 It records a pre-existing boundary where non-ASCII filename bytes from a generated extension script do not round-trip through the bundled BusyBox shell. Raw F3 and PowerShell Unicode scenarios remain enabled controls. Keeping the failing cell selectable makes a later encoding fix reproducible without making the ordinary space-path suite fail for an unrelated defect.
 
+The original HTML/pandoc reproduction is also opt-in, so pandoc remains a manual validation tool instead of a test dependency:
+
+```powershell
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name pandoc.html.spaced-dir.spaced-file `
+    -BuildType Release
+```
+
+It verifies a `pandoc "input file.html"` conversion from MC's PowerShell command line and normal F3 through a controlled pandoc extension rule. The run produces the same JSON and JUnit reports as the dependency-free scenarios.
+
+This opt-in scenario additionally requires `pandoc.exe` on `PATH`.
+
 The optional ignored `mise.local.toml` may expose equivalent shortcuts:
 
 ```powershell
@@ -55,7 +87,30 @@ mise run terminal-test -- -Name harness.launch-capture-exit
 mise run terminal-check
 ```
 
+`terminal-check` rebuilds the release configuration, runs the noninteractive release checks, executes the default desktop matrix, and finishes with the explicit cmd and unset-`SHELL` controls.
+
 Local mise configuration is a developer convenience and must not be included in a pull request.
+
+## Run native regression tests
+
+The native child-process test does not need Windows Terminal or an interactive desktop. From an x86 Visual Studio developer shell, after configuring `mcwin32`, run:
+
+```powershell
+Set-Location .\mcwin32
+& .\support\gmake-42.exe "SHELL=$env:ComSpec" debug test
+& .\support\gmake-42.exe "SHELL=$env:ComSpec" release test
+```
+
+The test copies an argv probe into a path containing spaces, launches it through the ANSI and wide PowerShell paths, and verifies the child argv and CWD. It covers spaces, embedded quotes, and trailing backslashes at the real `CreateProcess` boundary.
+
+An ignored `mise.local.toml` can expose the equivalent shortcuts:
+
+```powershell
+mise run test-native-debug
+mise run test-native-release
+```
+
+The native sources retain the project's Windows XP API target. Passing them on a current developer machine verifies portable behavior, but it does not replace an end-to-end import and runtime check on XP.
 
 ## Select the shell backend
 
@@ -76,9 +131,25 @@ pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
 
 Each launch writes the requested shell mode, exact `SHELL` value, PowerShell host path, MC path, profile root, and working directory to its `session-*/launch-environment.json` file.
 
+Run the opt-in backend controls with their required modes:
+
+```powershell
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name shell.cmd.quoted-relative-spaced-file `
+    -ShellMode Cmd
+
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name shell.unset.default-cmd `
+    -ShellMode Unset
+```
+
+The unset control proves that mcwin32 selects the inherited `ComSpec` backend. The cmd control verifies that quoted filenames still use cmd's `/C` behavior.
+
 ## Artifacts and failures
 
-Each run creates a uniquely named directory under `%TEMP%\mcwin32-terminal-tests` unless `-ArtifactRoot` overrides it. `results.json` and `junit.xml` always remain at the run root. The JSON file preserves the complete scenario data. The JUnit-compatible XML uses the common `testsuites`/`testsuite`/`testcase` structure for CI visualization and exposes retained artifact directories as attachment properties.
+Each run creates a uniquely named directory under `%TEMP%\mcwin32-terminal-tests` unless `-ArtifactRoot` overrides it. `results.json` and `junit.xml` always remain at the run root. The JSON file preserves the complete scenario data. The JUnit-compatible XML uses the common `testsuites`/`testsuite`/`testcase` structure for CI dashboards and historical visualization. It records suite configuration, case parameters, timings, failures, and retained artifact directories using both an `attachment` property and `[[ATTACHMENT|path]]` output.
+
+Point any JUnit-compatible report publisher at the run's `junit.xml` file; no conversion step is required.
 
 Passing scenario directories are removed by default. `-KeepArtifacts` retains them. Failed scenarios are always retained and include:
 
@@ -138,6 +209,8 @@ Use these scenario rules:
 `Windows Terminal did not expose a TermControl` means the runner found the window but could not find its terminal automation element. Confirm the desktop is interactive and that the window was not moved into an existing tab.
 
 `TermControl does not expose TextPattern` means the installed Windows Terminal cannot provide terminal text through UI Automation. The capture boundary is isolated in `framework/Capture.psm1` so a console-buffer backend can be added without changing scenarios.
+
+UI Automation is the current capture backend because the feasibility smoke test exposes full-screen MC content through `TermControl/TextPattern` on supported Windows Terminal versions. Input is independent of that backend and always uses console attachment plus `WriteConsoleInputW`.
 
 An input attachment failure usually means the launcher exited before input arrived or another process attached to its console. Inspect `console-process-id.txt`, `launcher-error.txt`, and `events.jsonl`, then confirm no other desktop suite is running.
 
