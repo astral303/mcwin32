@@ -13,6 +13,7 @@ $script:VirtualKeys = @{
     F3 = 0x72
     F10 = 0x79
     F13 = 0x7C
+    O = 0x4F
 }
 
 $script:ControlKeyStates = @{
@@ -193,7 +194,10 @@ function Start-McTerminalSession {
         [int] $Columns = 120,
 
         [ValidateRange(15, 200)]
-        [int] $Rows = 40
+        [int] $Rows = 40,
+
+        [AllowEmptyCollection()]
+        [string[]] $PrelaunchLines = @()
     )
 
     $WorkingDirectory = Resolve-McTerminalWorkingDirectory `
@@ -206,7 +210,16 @@ function Start-McTerminalSession {
     $processIdPath = Join-Path $sessionDirectory 'console-process-id.txt'
     $exitCodePath = Join-Path $sessionDirectory 'mc-exit-code.txt'
     $environmentPath = Join-Path $sessionDirectory 'launch-environment.json'
+    $prelaunchLinesPath = Join-Path $sessionDirectory 'prelaunch-lines.json'
     $launcherPath = Join-Path $PSScriptRoot 'Launch-McSession.ps1'
+
+    if ($PrelaunchLines.Count -gt 0) {
+        [IO.File]::WriteAllText(
+            $prelaunchLinesPath,
+            (ConvertTo-Json -InputObject ([string[]] $PrelaunchLines)),
+            [Text.UTF8Encoding]::new($false)
+        )
+    }
 
     $arguments = @(
         '--window', 'new',
@@ -229,6 +242,9 @@ function Start-McTerminalSession {
     if ($Context.ShellMode -ne 'Unset') {
         $arguments += @('-ShellPath', $Context.ShellPath)
     }
+    if ($PrelaunchLines.Count -gt 0) {
+        $arguments += @('-PrelaunchLinesPath', $prelaunchLinesPath)
+    }
 
     Write-McTerminalEvent -Context $Context -Name 'session.launching' -Details @{
         WindowTitle = $windowTitle
@@ -236,6 +252,7 @@ function Start-McTerminalSession {
         ShellMode = $Context.ShellMode
         ShellPath = $Context.ShellPath
         WorkingDirectory = $WorkingDirectory
+        PrelaunchLineCount = $PrelaunchLines.Count
     }
 
     $terminalExitCode = Invoke-McArgumentListProcess `
@@ -269,25 +286,36 @@ function Start-McTerminalSession {
             LauncherProcessId = $launcherProcessId
             LauncherStartTime = $launcherProcess.StartTime
             ExitCodePath = $exitCodePath
+            EnvironmentPath = $environmentPath
+            PrelaunchLinesPath = if ($PrelaunchLines.Count -gt 0) {
+                $prelaunchLinesPath
+            } else {
+                $null
+            }
         }
 
         [void] $Context.Sessions.Add($session)
         Write-McTerminalEvent -Context $Context -Name 'session.started' -Details @{
             LauncherProcessId = $launcherProcessId
+            PrelaunchLineCount = $PrelaunchLines.Count
         }
         return $session
     }
     catch {
         if ($null -ne $terminal) {
-            try {
-                $startupFailureText = Get-McTerminalText -Terminal $terminal
-                Save-McTerminalText `
-                    -ArtifactDirectory $sessionDirectory `
-                    -Name 'startup-failure' `
-                    -Text $startupFailureText | Out-Null
-            }
-            catch {
-                Write-Warning "Failed to capture the partially started test window: $_"
+            foreach ($range in @('Document', 'Visible')) {
+                try {
+                    $startupFailureText = Get-McTerminalText `
+                        -Terminal $terminal `
+                        -Range $range
+                    Save-McTerminalText `
+                        -ArtifactDirectory $sessionDirectory `
+                        -Name "startup-failure-$($range.ToLowerInvariant())" `
+                        -Text $startupFailureText | Out-Null
+                }
+                catch {
+                    Write-Warning "Failed to capture the partially started test window's $range range: $_"
+                }
             }
         }
         if ($null -ne $window) {
@@ -350,7 +378,7 @@ function Get-McKeyAction {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13', 'O')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
@@ -367,7 +395,14 @@ function Get-McKeyAction {
         'Backspace' { 0x08 }
         'Enter' { 0x0D }
         'Escape' { 0x1B }
+        'O' { 0x6F }
         default { 0 }
+    }
+    $isControlLetter = 'Ctrl' -in $Modifier -and
+        $unicodeCharacter -ge 0x61 -and
+        $unicodeCharacter -le 0x7A
+    if ($isControlLetter) {
+        $unicodeCharacter = $unicodeCharacter -band 0x1F
     }
 
     return [pscustomobject] @{
@@ -409,7 +444,7 @@ function Send-McTerminalKey {
         [object] $Session,
 
         [Parameter(Mandatory)]
-        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13')]
+        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13', 'O')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
@@ -427,10 +462,13 @@ function Save-McTerminalCapture {
         [object] $Session,
 
         [Parameter(Mandatory)]
-        [string] $Name
+        [string] $Name,
+
+        [ValidateSet('Document', 'Visible')]
+        [string] $Range = 'Document'
     )
 
-    $text = Get-McTerminalText -Terminal $Session.Terminal
+    $text = Get-McTerminalText -Terminal $Session.Terminal -Range $Range
     $path = Save-McTerminalText `
         -ArtifactDirectory $Session.ArtifactDirectory `
         -Name $Name `
@@ -438,6 +476,7 @@ function Save-McTerminalCapture {
     Write-McTerminalEvent -Context $Session.Context -Name 'capture.saved' -Details @{
         Name = $Name
         Path = $path
+        Range = $Range
     }
     return $text
 }
@@ -452,17 +491,23 @@ function Save-McTerminalDiagnosticCapture {
     )
 
     $captureName = '{0}-{1}' -f $Reason, [guid]::NewGuid().ToString('N').Substring(0, 8)
-    try {
-        Save-McTerminalCapture -Session $Session -Name $captureName | Out-Null
-    }
-    catch {
-        Write-McTerminalEvent `
-            -Context $Session.Context `
-            -Name 'capture.diagnostic-failed' `
-            -Details @{
-                Reason = $Reason
-                Error = $_.Exception.Message
-            }
+    foreach ($range in @('Document', 'Visible')) {
+        try {
+            Save-McTerminalCapture `
+                -Session $Session `
+                -Name "$captureName-$($range.ToLowerInvariant())" `
+                -Range $range | Out-Null
+        }
+        catch {
+            Write-McTerminalEvent `
+                -Context $Session.Context `
+                -Name 'capture.diagnostic-failed' `
+                -Details @{
+                    Reason = $Reason
+                    Range = $range
+                    Error = $_.Exception.Message
+                }
+        }
     }
 }
 
@@ -476,14 +521,18 @@ function Wait-McTerminalSessionText {
         [string] $Needle,
 
         [Parameter(Mandatory)]
-        [TimeSpan] $Timeout
+        [TimeSpan] $Timeout,
+
+        [ValidateSet('Document', 'Visible')]
+        [string] $Range = 'Document'
     )
 
     try {
         return Wait-McTerminalText `
             -Terminal $Session.Terminal `
             -Needle $Needle `
-            -Timeout $Timeout
+            -Timeout $Timeout `
+            -Range $Range
     }
     catch {
         Save-McTerminalDiagnosticCapture -Session $Session -Reason 'text-wait-timeout'

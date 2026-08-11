@@ -23,17 +23,43 @@ param(
     [string] $ShellMode,
 
     [AllowEmptyString()]
-    [string] $ShellPath = ''
+    [string] $ShellPath = '',
+
+    [AllowEmptyString()]
+    [string] $PrelaunchLinesPath = ''
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+function Read-McPrelaunchLines {
+    param(
+        [AllowEmptyString()]
+        [string] $Path
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return @()
+    }
+
+    $resolvedPath = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
+    $serializedLines = [IO.File]::ReadAllText($resolvedPath)
+    $lines = @($serializedLines | ConvertFrom-Json -ErrorAction Stop)
+    foreach ($line in $lines) {
+        if ($line -isnot [string]) {
+            throw "Prelaunch output must contain only strings: '$resolvedPath'."
+        }
+    }
+
+    return [string[]] $lines
+}
 
 $previousShell = $env:SHELL
 $hadPreviousShell = Test-Path Env:SHELL
 $exitCode = 1
 
 try {
+    $prelaunchLines = @(Read-McPrelaunchLines -Path $PrelaunchLinesPath)
     $env:MC_PROFILE_ROOT = $ProfileRoot
     switch ($ShellMode) {
         'Unset' {
@@ -59,6 +85,12 @@ try {
         ShellMode = $ShellMode
         Shell = if (Test-Path Env:SHELL) { $env:SHELL } else { $null }
         ComSpec = $env:ComSpec
+        PrelaunchLinesPath = if ($prelaunchLines.Count -gt 0) {
+            (Resolve-Path -LiteralPath $PrelaunchLinesPath -ErrorAction Stop).Path
+        } else {
+            $null
+        }
+        PrelaunchLineCount = $prelaunchLines.Count
         StartedAtUtc = [DateTime]::UtcNow.ToString('O')
     }
 
@@ -68,6 +100,13 @@ try {
         ($environment | ConvertTo-Json -Depth 4),
         [Text.UTF8Encoding]::new($false)
     )
+
+    foreach ($line in $prelaunchLines) {
+        [Console]::Out.WriteLine($line)
+    }
+    if ($prelaunchLines.Count -gt 0) {
+        [Console]::Out.Flush()
+    }
 
     & $McPath
     $exitCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }

@@ -104,6 +104,28 @@ function Expand-McTerminalSelectionPattern {
     )
 }
 
+function Get-McWindowsTerminalVersion {
+    param(
+        [Parameter(Mandatory)]
+        [object] $Command
+    )
+
+    $package = Get-AppxPackage `
+        -Name Microsoft.WindowsTerminal `
+        -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($null -ne $package -and $null -ne $package.Version) {
+        return $package.Version.ToString()
+    }
+
+    $fileVersion = $Command.FileVersionInfo.FileVersion
+    if (-not [string]::IsNullOrWhiteSpace($fileVersion)) {
+        return $fileVersion
+    }
+
+    return 'unknown'
+}
+
 function Select-McTerminalScenarios {
     param(
         [Parameter(Mandatory)]
@@ -191,6 +213,10 @@ $wtCommand = Get-Command wt.exe -CommandType Application -ErrorAction Stop |
     Select-Object -First 1
 $pwshPath = (Get-Process -Id $PID -ErrorAction Stop).Path
 $resolvedShellPath = Resolve-McTerminalShellPath -ShellMode $ShellMode -ShellPath $ShellPath
+$osDescription = [Runtime.InteropServices.RuntimeInformation]::OSDescription
+$osArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+$powerShellVersion = $PSVersionTable.PSVersion.ToString()
+$windowsTerminalVersion = Get-McWindowsTerminalVersion -Command $wtCommand
 
 if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) {
     $ArtifactRoot = Join-Path ([IO.Path]::GetTempPath()) 'mcwin32-terminal-tests'
@@ -257,6 +283,12 @@ try {
             Data = $scenarioData
             McPath = $McPath
             BuildType = $BuildType
+            OsDescription = $osDescription
+            OsArchitecture = $osArchitecture
+            PowerShellVersion = $powerShellVersion
+            PowerShellPath = $pwshPath
+            WindowsTerminalVersion = $windowsTerminalVersion
+            WindowsTerminalPath = $wtCommand.Source
             ShellMode = $ShellMode
             ShellPath = if ($ShellMode -eq 'Unset') { $null } else { $resolvedShellPath }
             ArtifactDirectory = $scenarioDirectory
@@ -336,6 +368,12 @@ try {
         -SuiteProperties ([ordered] @{
             BuildType = $BuildType
             McPath = $McPath
+            OsDescription = $osDescription
+            OsArchitecture = $osArchitecture
+            PowerShellVersion = $powerShellVersion
+            PowerShellPath = $pwshPath
+            WindowsTerminalVersion = $windowsTerminalVersion
+            WindowsTerminalPath = $wtCommand.Source
             ShellMode = $ShellMode
             ShellPath = if ($ShellMode -eq 'Unset') { $null } else { $resolvedShellPath }
         })

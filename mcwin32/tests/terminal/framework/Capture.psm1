@@ -81,7 +81,10 @@ function Get-McTerminalText {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [object] $Terminal
+        [object] $Terminal,
+
+        [ValidateSet('Document', 'Visible')]
+        [string] $Range = 'Document'
     )
 
     $patternObject = $null
@@ -93,7 +96,12 @@ function Get-McTerminalText {
     }
 
     $textPattern = [System.Windows.Automation.TextPattern] $patternObject
-    return $textPattern.DocumentRange.GetText(-1)
+    if ($Range -eq 'Document') {
+        return $textPattern.DocumentRange.GetText(-1)
+    }
+
+    $visibleRanges = @($textPattern.GetVisibleRanges())
+    return ($visibleRanges | ForEach-Object { $_.GetText(-1) }) -join [Environment]::NewLine
 }
 
 function Wait-McTerminalText {
@@ -106,7 +114,10 @@ function Wait-McTerminalText {
         [string] $Needle,
 
         [Parameter(Mandatory)]
-        [TimeSpan] $Timeout
+        [TimeSpan] $Timeout,
+
+        [ValidateSet('Document', 'Visible')]
+        [string] $Range = 'Document'
     )
 
     $deadline = [DateTime]::UtcNow + $Timeout
@@ -115,7 +126,7 @@ function Wait-McTerminalText {
 
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
-            $lastText = Get-McTerminalText -Terminal $Terminal
+            $lastText = Get-McTerminalText -Terminal $Terminal -Range $Range
             $lastCaptureError = $null
             if ($lastText.Contains($Needle)) {
                 return $lastText
