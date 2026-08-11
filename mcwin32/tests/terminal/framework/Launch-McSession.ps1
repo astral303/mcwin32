@@ -26,7 +26,18 @@ param(
     [string] $ShellPath = '',
 
     [AllowEmptyString()]
-    [string] $PrelaunchLinesPath = ''
+    [string] $PrelaunchLinesPath = '',
+
+    [Parameter(Mandatory)]
+    [ValidateRange(1, 500)]
+    [int] $ConfiguredColumns,
+
+    [Parameter(Mandatory)]
+    [ValidateRange(1, 200)]
+    [int] $ConfiguredRows,
+
+    [AllowEmptyString()]
+    [string] $InitialConsoleStatePath = ''
 )
 
 Set-StrictMode -Version Latest
@@ -52,6 +63,36 @@ function Read-McPrelaunchLines {
     }
 
     return [string[]] $lines
+}
+
+function Save-McInitialConsoleState {
+    param(
+        [AllowEmptyString()]
+        [string] $Path
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        return
+    }
+
+    $sourcePath = Join-Path $PSScriptRoot 'ConsoleState.cs'
+    $source = [IO.File]::ReadAllText($sourcePath)
+    Add-Type -TypeDefinition $source -Language CSharp
+
+    $state = [McWin32.TerminalTests.ConsoleState]::CaptureCurrent()
+    $record = [ordered] @{
+        Stage = 'before-mc-start'
+        TerminalKind = 'WindowsTerminal'
+        ConfiguredColumns = $ConfiguredColumns
+        ConfiguredRows = $ConfiguredRows
+        CapturedAtUtc = [DateTime]::UtcNow.ToString('O')
+        ScreenBuffer = $state
+    }
+    [IO.File]::WriteAllText(
+        $Path,
+        ($record | ConvertTo-Json -Depth 5),
+        [Text.UTF8Encoding]::new($false)
+    )
 }
 
 $previousShell = $env:SHELL
@@ -91,6 +132,11 @@ try {
             $null
         }
         PrelaunchLineCount = $prelaunchLines.Count
+        InitialConsoleStatePath = if ([string]::IsNullOrWhiteSpace($InitialConsoleStatePath)) {
+            $null
+        } else {
+            $InitialConsoleStatePath
+        }
         StartedAtUtc = [DateTime]::UtcNow.ToString('O')
     }
 
@@ -107,6 +153,7 @@ try {
     if ($prelaunchLines.Count -gt 0) {
         [Console]::Out.Flush()
     }
+    Save-McInitialConsoleState -Path $InitialConsoleStatePath
 
     & $McPath
     $exitCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }

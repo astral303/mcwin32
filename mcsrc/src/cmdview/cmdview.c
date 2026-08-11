@@ -337,8 +337,13 @@ cmdview_callback (Widget *w, Widget *sender, widget_msg_t msg, int parm, void *d
         return MSG_HANDLED;
 
     case MSG_DRAW:
-        show_console_contents (0, 0, w->rect.lines - (mc_global.keybar_visible ? 2 : 1));
+    {
+        const int overlay_lines = mc_global.keybar_visible ? 2 : 1;
+
+        /* Shift the newest saved rows above the command line and button bar. */
+        show_console_contents (0, overlay_lines, w->rect.lines);
         return MSG_HANDLED;
+    }
 
     case MSG_KEY:
         v = cmdview_handle_key (cview, parm);

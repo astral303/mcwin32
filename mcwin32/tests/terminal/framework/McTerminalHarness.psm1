@@ -197,7 +197,9 @@ function Start-McTerminalSession {
         [int] $Rows = 40,
 
         [AllowEmptyCollection()]
-        [string[]] $PrelaunchLines = @()
+        [string[]] $PrelaunchLines = @(),
+
+        [switch] $CaptureConsoleState
     )
 
     $WorkingDirectory = Resolve-McTerminalWorkingDirectory `
@@ -211,6 +213,7 @@ function Start-McTerminalSession {
     $exitCodePath = Join-Path $sessionDirectory 'mc-exit-code.txt'
     $environmentPath = Join-Path $sessionDirectory 'launch-environment.json'
     $prelaunchLinesPath = Join-Path $sessionDirectory 'prelaunch-lines.json'
+    $initialConsoleStatePath = Join-Path $sessionDirectory 'before-mc-start-console-state.json'
     $launcherPath = Join-Path $PSScriptRoot 'Launch-McSession.ps1'
 
     if ($PrelaunchLines.Count -gt 0) {
@@ -237,13 +240,18 @@ function Start-McTerminalSession {
         '-ProcessIdPath', $processIdPath,
         '-ExitCodePath', $exitCodePath,
         '-EnvironmentPath', $environmentPath,
-        '-ShellMode', $Context.ShellMode
+        '-ShellMode', $Context.ShellMode,
+        '-ConfiguredColumns', [string] $Columns,
+        '-ConfiguredRows', [string] $Rows
     )
     if ($Context.ShellMode -ne 'Unset') {
         $arguments += @('-ShellPath', $Context.ShellPath)
     }
     if ($PrelaunchLines.Count -gt 0) {
         $arguments += @('-PrelaunchLinesPath', $prelaunchLinesPath)
+    }
+    if ($CaptureConsoleState) {
+        $arguments += @('-InitialConsoleStatePath', $initialConsoleStatePath)
     }
 
     Write-McTerminalEvent -Context $Context -Name 'session.launching' -Details @{
@@ -253,6 +261,7 @@ function Start-McTerminalSession {
         ShellPath = $Context.ShellPath
         WorkingDirectory = $WorkingDirectory
         PrelaunchLineCount = $PrelaunchLines.Count
+        CaptureConsoleState = [bool] $CaptureConsoleState
     }
 
     $terminalExitCode = Invoke-McArgumentListProcess `
@@ -268,6 +277,9 @@ function Start-McTerminalSession {
         $window = Find-McTerminalWindow -Title $windowTitle -Timeout $Context.Timeout
         $terminal = Find-McTerminalControl -Window $window
         Wait-McTerminalPath -Path $processIdPath -Timeout $Context.Timeout
+        if ($CaptureConsoleState) {
+            Wait-McTerminalPath -Path $initialConsoleStatePath -Timeout $Context.Timeout
+        }
 
         $launcherProcessId = 0
         $serializedProcessId = [IO.File]::ReadAllText($processIdPath).Trim()
@@ -287,6 +299,13 @@ function Start-McTerminalSession {
             LauncherStartTime = $launcherProcess.StartTime
             ExitCodePath = $exitCodePath
             EnvironmentPath = $environmentPath
+            Columns = $Columns
+            Rows = $Rows
+            InitialConsoleStatePath = if ($CaptureConsoleState) {
+                $initialConsoleStatePath
+            } else {
+                $null
+            }
             PrelaunchLinesPath = if ($PrelaunchLines.Count -gt 0) {
                 $prelaunchLinesPath
             } else {
@@ -298,6 +317,7 @@ function Start-McTerminalSession {
         Write-McTerminalEvent -Context $Context -Name 'session.started' -Details @{
             LauncherProcessId = $launcherProcessId
             PrelaunchLineCount = $PrelaunchLines.Count
+            CaptureConsoleState = [bool] $CaptureConsoleState
         }
         return $session
     }
@@ -479,6 +499,53 @@ function Save-McTerminalCapture {
         Range = $Range
     }
     return $text
+}
+
+function Save-McConsoleState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session,
+
+        [Parameter(Mandatory)]
+        [string] $Name
+    )
+
+    $safeName = $Name -replace '[^A-Za-z0-9._-]', '-'
+    $statePath = Join-Path $Session.ArtifactDirectory "$safeName-console-state.json"
+    $helperPath = Join-Path $PSScriptRoot 'Capture-ConsoleState.ps1'
+    $helperArguments = @(
+        '-NoLogo',
+        '-NoProfile',
+        '-File', $helperPath,
+        '-ProcessId', [string] $Session.LauncherProcessId,
+        '-OutputPath', $statePath,
+        '-Stage', $Name,
+        '-ConfiguredColumns', [string] $Session.Columns,
+        '-ConfiguredRows', [string] $Session.Rows
+    )
+    $helperExitCode = Invoke-McArgumentListProcess `
+        -FilePath $Session.Context.PwshPath `
+        -ArgumentList $helperArguments `
+        -CreateNoWindow
+    if ($helperExitCode -ne 0) {
+        throw "Console-state helper failed with exit code $helperExitCode."
+    }
+
+    $state = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json
+    Write-McTerminalEvent -Context $Session.Context -Name 'console.state-captured' -Details @{
+        Name = $Name
+        Path = $statePath
+        BufferColumns = $state.ScreenBuffer.BufferColumns
+        BufferRows = $state.ScreenBuffer.BufferRows
+        CursorX = $state.ScreenBuffer.CursorX
+        CursorY = $state.ScreenBuffer.CursorY
+        WindowLeft = $state.ScreenBuffer.WindowLeft
+        WindowTop = $state.ScreenBuffer.WindowTop
+        WindowRight = $state.ScreenBuffer.WindowRight
+        WindowBottom = $state.ScreenBuffer.WindowBottom
+    }
+    return $state
 }
 
 function Save-McTerminalDiagnosticCapture {
@@ -669,6 +736,7 @@ Export-ModuleMember -Function @(
     'Send-McTerminalText',
     'Send-McTerminalKey',
     'Save-McTerminalCapture',
+    'Save-McConsoleState',
     'Wait-McTerminalSessionText',
     'Wait-McTerminalSessionPath',
     'Wait-McTerminalSessionExit',
