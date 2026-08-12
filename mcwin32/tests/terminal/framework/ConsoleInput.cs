@@ -8,6 +8,7 @@ namespace McWin32.TerminalTests
     public static class ConsoleInput
     {
         private const ushort KeyEvent = 0x0001;
+        private const uint CtrlCEvent = 0;
         private const uint GenericWrite = 0x40000000;
         private const uint ShareRead = 0x00000001;
         private const uint ShareWrite = 0x00000002;
@@ -34,6 +35,12 @@ namespace McWin32.TerminalTests
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr objectHandle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetConsoleCtrlHandler(IntPtr handlerRoutine, bool add);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroupId);
 
         [DllImport("kernel32.dll", EntryPoint = "WriteConsoleInputW", SetLastError = true)]
         private static extern bool WriteConsoleInput(
@@ -140,6 +147,24 @@ namespace McWin32.TerminalTests
             {
                 throw new InvalidOperationException(
                     $"Wrote {written} of {records.Length} console input records.");
+            }
+        }
+
+        public static void SendCtrlC()
+        {
+            EnsureConnected();
+
+            // The helper shares the target console and must survive the event it generates.
+            if (!SetConsoleCtrlHandler(IntPtr.Zero, true))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(),
+                    "Could not make the console input helper ignore Ctrl+C.");
+            }
+
+            if (!GenerateConsoleCtrlEvent(CtrlCEvent, 0))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(),
+                    "Could not generate Ctrl+C in the test terminal console.");
             }
         }
 

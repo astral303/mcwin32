@@ -475,6 +475,17 @@ function Send-McTerminalKey {
     Invoke-McConsoleInput -Session $Session -Actions @($action)
 }
 
+function Send-McTerminalCtrlC {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session
+    )
+
+    $action = [pscustomobject] @{ Kind = 'CtrlC' }
+    Invoke-McConsoleInput -Session $Session -Actions @($action)
+}
+
 function Save-McTerminalCapture {
     [CmdletBinding()]
     param(
@@ -735,6 +746,7 @@ Export-ModuleMember -Function @(
     'Start-McTerminalSession',
     'Send-McTerminalText',
     'Send-McTerminalKey',
+    'Send-McTerminalCtrlC',
     'Save-McTerminalCapture',
     'Save-McConsoleState',
     'Wait-McTerminalSessionText',

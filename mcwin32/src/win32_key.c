@@ -522,7 +522,8 @@ key_shell_mode (void)
             SetConsoleMode (hConsoleIn, consoleMode);
         }
 
-        SetConsoleCtrlHandler (NULL, TRUE);
+        /* Restore normal Ctrl+C processing so shell children do not inherit MC's ignore state. */
+        SetConsoleCtrlHandler (NULL, FALSE);
     }
 }
 

@@ -41,6 +41,9 @@ try {
                     [uint32] $action.ControlKeyState
                 )
             }
+            'CtrlC' {
+                [McWin32.TerminalTests.ConsoleInput]::SendCtrlC()
+            }
             default {
                 throw "Unknown console input action kind '$($action.Kind)'."
             }

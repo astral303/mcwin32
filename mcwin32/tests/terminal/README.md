@@ -25,6 +25,7 @@ The suite contains independent scenario packs. The default run omits packs and c
 | `console.*` | Ctrl+O user-screen restoration, retained shell output, and console geometry |
 | `viewer.*` | Raw and extension-filtered F3 over all four plain/spaced directory and filename combinations |
 | `shell.*` | Ctrl+Enter filenames, Ctrl+Shift+Enter full paths, Alt+A current directories, and manually entered path controls |
+| `shell-interrupt.*` | Ctrl+C delivery to a foreground native process while MC remains alive |
 | `directory-move.*` | Shift+F6 renames of nonempty directories with spaces, including a source held open by another process |
 | `pandoc.*` | Opt-in reproduction using a quoted HTML command and a controlled external-viewer rule |
 | Additional PowerShell cells | Unicode plus spaces, shell metacharacters, apostrophes, and literal percent signs |
@@ -104,6 +105,7 @@ mise run terminal-check
 mise run terminal-test-x64 -- -Name harness.launch-capture-exit
 mise run terminal-test-x64 -- -Name shell.ctrl-shift-enter.spaced-dir.spaced-file
 mise run terminal-test-x64 -- -Name shell.alt-a.spaced-dir
+mise run terminal-test-x64 -- -Name shell-interrupt.ctrl-c.foreground-process
 mise run terminal-test-x64 -- -Name console.ctrl-o.latest-output-visible -KeepArtifacts
 mise run terminal-check-x64
 ```
@@ -244,7 +246,11 @@ Pass `-PrelaunchLines` to `Start-McTerminalSession` when a scenario needs determ
 
 `TermControl does not expose TextPattern` means the installed Windows Terminal cannot provide terminal text through UI Automation. The capture boundary is isolated in `framework/Capture.psm1` so a console-buffer backend can be added without changing scenarios.
 
-UI Automation is the current capture backend because the feasibility smoke test exposes full-screen MC content through `TermControl/TextPattern` on supported Windows Terminal versions. Input is independent of that backend and always uses console attachment plus `WriteConsoleInputW`.
+UI Automation is the current capture backend because the feasibility smoke test exposes full-screen MC content through `TermControl/TextPattern` on supported Windows Terminal versions. Ordinary text and key input is independent of that backend and uses console attachment plus `WriteConsoleInputW`.
+
+The foreground-interruption scenario uses `GenerateConsoleCtrlEvent` after attaching its input helper to the test console. This emits a real `CTRL_C_EVENT` to the console processes instead of inserting a Ctrl+C key record.
+
+The control event also reaches the PowerShell process that launched MC, so its `$LASTEXITCODE` can become `1` even after MC accepts F10. The scenario retains the actual `mc.exe` process handle and verifies that MC terminates; it does not treat the launcher's post-interrupt `$LASTEXITCODE` as MC's exit code.
 
 An input attachment failure usually means the launcher exited before input arrived or another process attached to its console. Inspect `console-process-id.txt`, `launcher-error.txt`, and `events.jsonl`, then confirm no other desktop suite is running.
 
