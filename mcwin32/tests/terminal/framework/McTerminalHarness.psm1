@@ -199,7 +199,9 @@ function Start-McTerminalSession {
         [AllowEmptyCollection()]
         [string[]] $PrelaunchLines = @(),
 
-        [switch] $CaptureConsoleState
+        [switch] $CaptureConsoleState,
+
+        [switch] $PauseBeforeMcLaunch
     )
 
     $WorkingDirectory = Resolve-McTerminalWorkingDirectory `
@@ -214,6 +216,8 @@ function Start-McTerminalSession {
     $environmentPath = Join-Path $sessionDirectory 'launch-environment.json'
     $prelaunchLinesPath = Join-Path $sessionDirectory 'prelaunch-lines.json'
     $initialConsoleStatePath = Join-Path $sessionDirectory 'before-mc-start-console-state.json'
+    $launchReadyPath = Join-Path $sessionDirectory 'mc-launch-ready.marker'
+    $launchReleasePath = Join-Path $sessionDirectory 'mc-launch-release.marker'
     $launcherPath = Join-Path $PSScriptRoot 'Launch-McSession.ps1'
 
     if ($PrelaunchLines.Count -gt 0) {
@@ -253,6 +257,12 @@ function Start-McTerminalSession {
     if ($CaptureConsoleState) {
         $arguments += @('-InitialConsoleStatePath', $initialConsoleStatePath)
     }
+    if ($PauseBeforeMcLaunch) {
+        $arguments += @(
+            '-LaunchReadyPath', $launchReadyPath,
+            '-LaunchReleasePath', $launchReleasePath
+        )
+    }
 
     Write-McTerminalEvent -Context $Context -Name 'session.launching' -Details @{
         WindowTitle = $windowTitle
@@ -262,6 +272,7 @@ function Start-McTerminalSession {
         WorkingDirectory = $WorkingDirectory
         PrelaunchLineCount = $PrelaunchLines.Count
         CaptureConsoleState = [bool] $CaptureConsoleState
+        PauseBeforeMcLaunch = [bool] $PauseBeforeMcLaunch
     }
 
     $terminalExitCode = Invoke-McArgumentListProcess `
@@ -279,6 +290,9 @@ function Start-McTerminalSession {
         Wait-McTerminalPath -Path $processIdPath -Timeout $Context.Timeout
         if ($CaptureConsoleState) {
             Wait-McTerminalPath -Path $initialConsoleStatePath -Timeout $Context.Timeout
+        }
+        if ($PauseBeforeMcLaunch) {
+            Wait-McTerminalPath -Path $launchReadyPath -Timeout $Context.Timeout
         }
 
         $launcherProcessId = 0
@@ -311,6 +325,11 @@ function Start-McTerminalSession {
             } else {
                 $null
             }
+            LaunchReleasePath = if ($PauseBeforeMcLaunch) {
+                $launchReleasePath
+            } else {
+                $null
+            }
         }
 
         [void] $Context.Sessions.Add($session)
@@ -318,6 +337,7 @@ function Start-McTerminalSession {
             LauncherProcessId = $launcherProcessId
             PrelaunchLineCount = $PrelaunchLines.Count
             CaptureConsoleState = [bool] $CaptureConsoleState
+            PauseBeforeMcLaunch = [bool] $PauseBeforeMcLaunch
         }
         return $session
     }
@@ -348,6 +368,21 @@ function Start-McTerminalSession {
         }
         throw
     }
+}
+
+function Resume-McTerminalSession {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object] $Session
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Session.LaunchReleasePath)) {
+        throw 'The terminal session was not paused before MC launch.'
+    }
+
+    [IO.File]::WriteAllText($Session.LaunchReleasePath, 'MCWIN32-LAUNCH-RELEASE')
+    Write-McTerminalEvent -Context $Session.Context -Name 'session.launch-resumed'
 }
 
 function Invoke-McConsoleInput {
@@ -744,6 +779,7 @@ Export-ModuleMember -Function @(
     'Resolve-McTerminalShellPath',
     'Wait-McTerminalPath',
     'Start-McTerminalSession',
+    'Resume-McTerminalSession',
     'Send-McTerminalText',
     'Send-McTerminalKey',
     'Send-McTerminalCtrlC',

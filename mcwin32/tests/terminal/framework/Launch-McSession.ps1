@@ -37,7 +37,13 @@ param(
     [int] $ConfiguredRows,
 
     [AllowEmptyString()]
-    [string] $InitialConsoleStatePath = ''
+    [string] $InitialConsoleStatePath = '',
+
+    [AllowEmptyString()]
+    [string] $LaunchReadyPath = '',
+
+    [AllowEmptyString()]
+    [string] $LaunchReleasePath = ''
 )
 
 Set-StrictMode -Version Latest
@@ -95,6 +101,22 @@ function Save-McInitialConsoleState {
     )
 }
 
+function Wait-McLaunchRelease {
+    if ([string]::IsNullOrWhiteSpace($LaunchReadyPath) -and
+        [string]::IsNullOrWhiteSpace($LaunchReleasePath)) {
+        return
+    }
+    if ([string]::IsNullOrWhiteSpace($LaunchReadyPath) -or
+        [string]::IsNullOrWhiteSpace($LaunchReleasePath)) {
+        throw 'LaunchReadyPath and LaunchReleasePath must be supplied together.'
+    }
+
+    [IO.File]::WriteAllText($LaunchReadyPath, 'MCWIN32-LAUNCH-READY')
+    while (-not (Test-Path -LiteralPath $LaunchReleasePath -PathType Leaf)) {
+        Start-Sleep -Milliseconds 50
+    }
+}
+
 $previousShell = $env:SHELL
 $hadPreviousShell = Test-Path Env:SHELL
 $exitCode = 1
@@ -137,6 +159,16 @@ try {
         } else {
             $InitialConsoleStatePath
         }
+        LaunchReadyPath = if ([string]::IsNullOrWhiteSpace($LaunchReadyPath)) {
+            $null
+        } else {
+            $LaunchReadyPath
+        }
+        LaunchReleasePath = if ([string]::IsNullOrWhiteSpace($LaunchReleasePath)) {
+            $null
+        } else {
+            $LaunchReleasePath
+        }
         StartedAtUtc = [DateTime]::UtcNow.ToString('O')
     }
 
@@ -154,6 +186,7 @@ try {
         [Console]::Out.Flush()
     }
     Save-McInitialConsoleState -Path $InitialConsoleStatePath
+    Wait-McLaunchRelease
 
     & $McPath
     $exitCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }

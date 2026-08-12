@@ -240,6 +240,8 @@ Use these scenario rules:
 
 Pass `-PrelaunchLines` to `Start-McTerminalSession` when a scenario needs deterministic pre-existing output or scrollback. Add `-CaptureConsoleState`, then call `Save-McConsoleState` at meaningful transitions when the failure could involve the console buffer, viewport, or cursor. Geometry capture is diagnostic and opt-in because each sample starts a helper process.
 
+Use `-PauseBeforeMcLaunch` when a scenario must inspect the exact boundary between seeded output and MC startup. `Start-McTerminalSession` then returns after the launcher flushes its pre-launch lines. Capture or assert that state, then call `Resume-McTerminalSession` to start MC. Keep the session in a `try`/`finally` block so an assertion failure also closes a paused launcher.
+
 ## Troubleshooting
 
 `Windows Terminal did not expose a TermControl` means the runner found the window but could not find its terminal automation element. Confirm the desktop is interactive and that the window was not moved into an existing tab.
