@@ -250,5 +250,135 @@
                 Stop-McTerminalSession -Session $session
             }
         }
+    },
+    [pscustomobject] @{
+        Name = 'console.launch.oldest-line-reachable'
+        Tags = @('console', 'launch', 'scrollback', 'powershell')
+        DisabledByDefault = $false
+        Run = {
+            param($Context)
+
+            $visibleFileName = 'oldest-line-fixture.txt'
+            [IO.File]::WriteAllText(
+                (Join-Path $Context.FixtureRoot $visibleFileName),
+                'MCWIN32-OLDEST-LINE-FIXTURE',
+                [Text.UTF8Encoding]::new($false)
+            )
+
+            $historyMarker = 'MCWIN32-PRELAUNCH-HISTORY-LINE'
+            $oldestMarker = 'MCWIN32-OLDEST-SAVED-LINE'
+            $secondOmittedMarker = 'MCWIN32-PRELAUNCH-FILLER-01'
+            $lastMarker = 'MCWIN32-LAST-PRELAUNCH-LINE'
+            $prelaunchLines = @($historyMarker, $oldestMarker) + @(
+                foreach ($lineNumber in 1..21) {
+                    'MCWIN32-PRELAUNCH-FILLER-{0:D2}' -f $lineNumber
+                }
+            ) + @($lastMarker)
+
+            $session = Start-McTerminalSession `
+                -Context $Context `
+                -Columns 100 `
+                -Rows 25 `
+                -PrelaunchLines $prelaunchLines `
+                -PauseBeforeMcLaunch
+            try {
+                Wait-McTerminalSessionText `
+                    -Session $session `
+                    -Needle $oldestMarker `
+                    -Timeout $Context.Timeout `
+                    -Range Visible | Out-Null
+                $beforeLaunchText = Save-McTerminalCapture `
+                    -Session $session `
+                    -Name 'before-launch-visible' `
+                    -Range Visible
+
+                Resume-McTerminalSession -Session $session
+                Wait-McTerminalSessionText `
+                    -Session $session `
+                    -Needle $visibleFileName `
+                    -Timeout $Context.Timeout `
+                    -Range Visible | Out-Null
+
+                Send-McTerminalKey -Session $session -Key O -Modifier Ctrl
+                Wait-McTerminalSessionText `
+                    -Session $session `
+                    -Needle $lastMarker `
+                    -Timeout $Context.Timeout `
+                    -Range Visible | Out-Null
+                $afterLaunchDocumentText = Save-McTerminalCapture `
+                    -Session $session `
+                    -Name 'after-launch-document' `
+                    -Range Document
+
+                Assert-McTextContains `
+                    -Actual $beforeLaunchText `
+                    -Expected $oldestMarker `
+                    -Because 'the oldest marker should begin in the visible terminal window'
+                Assert-McTextContains `
+                    -Actual $afterLaunchDocumentText `
+                    -Expected $historyMarker `
+                    -Because 'the preceding line should remain in native terminal scrollback'
+                Assert-McTextContains `
+                    -Actual $afterLaunchDocumentText `
+                    -Expected $oldestMarker `
+                    -Because 'MC should publish the oldest omitted saved line to terminal scrollback'
+                Assert-McTextContains `
+                    -Actual $afterLaunchDocumentText `
+                    -Expected $secondOmittedMarker `
+                    -Because 'MC should publish every row displaced by command-view overlays'
+
+                Send-McTerminalKey -Session $session -Key O -Modifier Ctrl
+                Wait-McTerminalSessionText `
+                    -Session $session `
+                    -Needle $visibleFileName `
+                    -Timeout $Context.Timeout `
+                    -Range Visible | Out-Null
+                Send-McTerminalKey -Session $session -Key F10
+                $exitCode = Wait-McTerminalSessionExit `
+                    -Session $session `
+                    -Timeout $Context.Timeout
+                $exitMarker = "MCWIN32-SESSION-EXIT:$exitCode"
+                Wait-McTerminalSessionText `
+                    -Session $session `
+                    -Needle $exitMarker `
+                    -Timeout $Context.Timeout `
+                    -Range Visible | Out-Null
+                $postExitDocumentText = Save-McTerminalCapture `
+                    -Session $session `
+                    -Name 'post-exit-document' `
+                    -Range Document
+                Assert-McEqual -Actual $exitCode -Expected 0 -Because 'F10 should exit MC cleanly'
+
+                foreach ($capture in @(
+                    [pscustomobject] @{
+                        Name = 'Ctrl+O document'
+                        Text = $afterLaunchDocumentText
+                    },
+                    [pscustomobject] @{
+                        Name = 'post-exit document'
+                        Text = $postExitDocumentText
+                    }
+                )) {
+                    foreach ($marker in @(
+                        $historyMarker,
+                        $oldestMarker,
+                        $secondOmittedMarker,
+                        $lastMarker
+                    )) {
+                        $occurrenceCount = [regex]::Matches(
+                            $capture.Text,
+                            [regex]::Escape($marker)
+                        ).Count
+                        Assert-McEqual `
+                            -Actual $occurrenceCount `
+                            -Expected 1 `
+                            -Because "$($capture.Name) should contain '$marker' exactly once"
+                    }
+                }
+            }
+            finally {
+                Stop-McTerminalSession -Session $session
+            }
+        }
     }
 )

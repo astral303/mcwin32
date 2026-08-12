@@ -263,6 +263,11 @@ static BOOL             ImageInit(VioState_t *state, unsigned rows, unsigned col
 static BOOL             ImageSize(VioState_t *state, unsigned rows, unsigned cols);
 static void             ImageSave(HANDLE console, VioState_t *state, unsigned at, unsigned nrows);
 static void             ImageRestore(HANDLE console, VioState_t *state, unsigned at, unsigned nrows);
+static void             ImageRestoreAt(HANDLE console, VioState_t *state, unsigned source_at,
+                            unsigned destination_at, unsigned nrows);
+static void             ImageClearRows(HANDLE console, const VioState_t *state, unsigned at,
+                            unsigned nrows);
+static BOOL             ImagePublishHistory(HANDLE console, VioState_t *state, unsigned nrows);
 
 #define FACENAME_MAX    64
 #define FONTS_MAX       64
@@ -280,6 +285,7 @@ static struct {
     COORD               cursorcoord;            // Original cursor position.
     VioState_t          active;                 // Optional visible buffer; end-of-buffer.
     VioState_t          alt;                    // Alt screen; top-of-buffer.
+    unsigned            published_history_lines; // Rows moved into ConPTY history.
 } vio_state;
 
 static struct {                                 /* Video state */
@@ -3031,6 +3037,7 @@ vio_save_lines(int active)
     // original cursor state
     vio_state.cursorcoord = cursor;
     GetConsoleCursorInfo(console, &vio_state.cursorinfo);
+    vio_state.published_history_lines = 0;
 
     // original screen lines; end-of-buffer
     vio_state.active.top = 0;                   // non-zero active
@@ -3093,6 +3100,14 @@ vio_restore_lines(int top, int bottom, int to)
     if (top < 0)
         top = 0;                                // upper limit.
 
+    /* Cmdview omits oldest saved rows for its overlays; move them into terminal history. */
+    if (vio.isConPTY && state == &vio_state.alt && to == 0 && top > 0 && bottom == rows &&
+            vio_state.published_history_lines == 0 &&
+            ImagePublishHistory(console, state, (unsigned) top)) {
+        vio_state.published_history_lines = (unsigned) top;
+        vio.c_trashed = 1;
+    }
+
     if (to == -1) {
         if (top < bottom) {                     // non-inclusive bottom.
             const unsigned lines = (unsigned)(bottom - top);
@@ -3141,6 +3156,8 @@ vio_restore(void)
 {
     HANDLE console = (vio.inited ?              // console handle
         vio.chandle : GetStdHandle(STD_OUTPUT_HANDLE));
+    COORD cursorcoord = vio_state.cursorcoord;
+    const unsigned published_lines = vio_state.published_history_lines;
     int rows = 0, cols = 0;
 
     if (NULL == vio_state.alt.image)            // uninitialised
@@ -3159,12 +3176,24 @@ vio_restore(void)
         ImageRestore(console, &vio_state.active, 0, rows);
     }
 
+    if (published_lines > 0 && published_lines < (unsigned) rows) {
+        cursorcoord.Y = (cursorcoord.Y >= (SHORT) published_lines ?
+            (SHORT)(cursorcoord.Y - published_lines) : 0);
+    }
+
     // original cursor.
-    SetConsoleCursorPosition(console, vio_state.cursorcoord);
+    SetConsoleCursorPosition(console, cursorcoord);
     SetConsoleCursorInfo(console, &vio_state.cursorinfo);
 
     // original top-of-buffer; alternative screen.
-    ImageRestore(console, &vio_state.alt, 0, rows);
+    if (published_lines > 0 && published_lines < (unsigned) rows) {
+        const unsigned remaining_lines = (unsigned) rows - published_lines;
+
+        ImageRestoreAt(console, &vio_state.alt, published_lines, 0, remaining_lines);
+        ImageClearRows(console, &vio_state.alt, remaining_lines, published_lines);
+    } else {
+        ImageRestore(console, &vio_state.alt, 0, rows);
+    }
 
     // invalidate buffer
     vio.c_trashed = 1;
@@ -3301,6 +3330,14 @@ ImageSave(HANDLE console, VioState_t *state, unsigned at, unsigned nrows)
 static void
 ImageRestore(HANDLE console, VioState_t *state, unsigned at, unsigned nrows)
 {
+    ImageRestoreAt(console, state, at, at, nrows);
+}
+
+
+static void
+ImageRestoreAt(HANDLE console, VioState_t *state, unsigned source_at,
+    unsigned destination_at, unsigned nrows)
+{
     const unsigned top = state->top,
             rows = state->rows, cols = state->cols;
 
@@ -3308,14 +3345,16 @@ ImageRestore(HANDLE console, VioState_t *state, unsigned at, unsigned nrows)
     SMALL_RECT wr = {0};
     DWORD rc;
 
-    assert(at < rows);
+    assert(source_at < rows);
+    assert(destination_at < rows);
     assert(nrows && nrows <= rows);
-    assert((at + nrows) <= rows);
+    assert((source_at + nrows) <= rows);
+    assert((destination_at + nrows) <= rows);
 
     wr.Left = 0;                                // writeRegion, screen rectangle.
     wr.Right = (SHORT)(cols - 1);
-    wr.Top = (SHORT)(top + at);
-    wr.Bottom = (SHORT)(top + nrows - 1);
+    wr.Top = (SHORT)(top + destination_at);
+    wr.Bottom = (SHORT)(top + destination_at + nrows - 1);
 
     is.Y = (SHORT)(nrows);                      // bufferSize, size of image.
     is.X = (SHORT)(cols);
@@ -3323,16 +3362,55 @@ ImageRestore(HANDLE console, VioState_t *state, unsigned at, unsigned nrows)
     ic.X = 0;                                   // bufferCoord, top left src cell in image.
     ic.Y = 0;
                                                 // write out image.
-    rc = WriteConsoleOutputW(console, state->image + (at * cols), is, ic, &wr);
+    rc = WriteConsoleOutputW(console, state->image + (source_at * cols), is, ic, &wr);
 
     if (0 == rc && ERROR_NOT_ENOUGH_MEMORY == GetLastError()) {
         if (nrows >= 2) {                       // sub-divide request (max 8k).
             const unsigned slice = nrows / 2;
 
-            ImageRestore(console, state, at, slice);
-            ImageRestore(console, state, at + slice, nrows - slice);
+            ImageRestoreAt(console, state, source_at, destination_at, slice);
+            ImageRestoreAt(console, state, source_at + slice, destination_at + slice,
+                nrows - slice);
         }
     }
+}
+
+
+static void
+ImageClearRows(HANDLE console, const VioState_t *state, unsigned at, unsigned nrows)
+{
+    const COORD start = { 0, (SHORT)(state->top + at) };
+    const DWORD cells = nrows * state->cols;
+    DWORD written;
+
+    assert(at < state->rows);
+    assert(nrows && (at + nrows) <= state->rows);
+
+    FillConsoleOutputCharacterW(console, L' ', cells, start, &written);
+    FillConsoleOutputAttribute(console, FOREGROUND_INTENSITY, cells, start, &written);
+}
+
+
+static BOOL
+ImagePublishHistory(HANDLE console, VioState_t *state, unsigned nrows)
+{
+    const COORD bottom = { 0, (SHORT)(state->top + state->rows - 1) };
+    static const WCHAR newline[] = L"\r\n";
+    unsigned row;
+
+    assert(nrows > 0 && nrows < state->rows);
+
+    ImageRestore(console, state, 0, state->rows);
+    if (! SetConsoleCursorPosition(console, bottom))
+        return FALSE;
+
+    for (row = 0; row < nrows; ++row) {
+        DWORD written = 0;
+
+        if (! WriteConsoleW(console, newline, 2, &written, NULL) || written != 2)
+            return FALSE;
+    }
+    return TRUE;
 }
 
 #if defined(__GNUC__)

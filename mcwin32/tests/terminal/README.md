@@ -194,6 +194,8 @@ Terminal text captures use one of two UI Automation ranges:
 
 The `console.ctrl-o.latest-output-visible` scenario records both ranges before and after a controlled two-line PowerShell command. It also writes `*-console-state.json` files at each transition. Those files contain the console buffer size, viewport rectangle, cursor position, and attributes reported by `GetConsoleScreenBufferInfo`. Together, the text and geometry artifacts distinguish lost output from scrollback, viewport, and MC repaint problems.
 
+The `console.launch.oldest-line-reachable` scenario pauses with a full pre-launch viewport, then verifies that rows displaced by the Ctrl+O command line and keybar remain in Windows Terminal scrollback. It also checks that those rows occur exactly once after MC exits.
+
 Run the disabled failure probe to verify nonzero exit handling and artifact retention:
 
 ```powershell
