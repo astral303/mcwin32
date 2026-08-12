@@ -1135,18 +1135,32 @@ query_replace (file_op_context_t *ctx, const char *src, mc_stat_t *src_stat, con
 /** Report error with two files */
 
 static FileProgressStatus
-files_error (file_op_context_t *ctx, const char *format, const char *file1, const char *file2)
+files_error (file_op_context_t *ctx, int error_number, const char *format, const char *file1,
+             const char *file2)
 {
     char buf[BUF_MEDIUM];
+    char error_buf[BUF_SMALL];
     char *nfile1, *nfile2;
+    const char *error_text;
+    FileProgressStatus status;
 
     nfile1 = g_strdup (path_trunc (file1, 15));
     nfile2 = g_strdup (path_trunc (file2, 15));
-    g_snprintf (buf, sizeof (buf), format, nfile1, nfile2, unix_error_string (errno));
+    if (error_number == EBUSY)
+    {
+        g_snprintf (error_buf, sizeof (error_buf), "%s (%d)",
+                    _("Source or destination is in use"), error_number);
+        error_text = error_buf;
+    }
+    else
+        error_text = unix_error_string (error_number);
+    g_snprintf (buf, sizeof (buf), format, nfile1, nfile2, error_text);
     g_free (nfile1);
     g_free (nfile2);
 
-    return do_file_error (ctx, TRUE, buf);
+    status = do_file_error (ctx, TRUE, buf);
+    errno = error_number;
+    return status;
 }
 
 /* }}} */
@@ -1315,13 +1329,17 @@ move_file_file (const WPanel *panel, file_op_context_t *ctx, const char *s, cons
     else
         errno = EXDEV;          /* Hack to copy (append) the file and then delete it */
 
-    if (errno != EXDEV)
+    const int rename_errno = errno;
+
+    if (rename_errno != EXDEV)
     {
         if (ctx->ignore_all)
             return_status = FILE_IGNORE_ALL;
         else
         {
-            return_status = files_error (ctx, _("Cannot move file \"%s\" to \"%s\"\n%s"), s, d);
+            return_status =
+                files_error (ctx, rename_errno, _("Cannot move file \"%s\" to \"%s\"\n%s"), s,
+                             d);
             if (return_status == FILE_IGNORE_ALL)
                 ctx->ignore_all = TRUE;
             if (return_status == FILE_RETRY)
@@ -1635,6 +1653,7 @@ do_move_dir_dir (const WPanel *panel, file_op_context_t *ctx, const char *s, con
     FileProgressStatus return_status = FILE_CONT;
     gboolean move_over = FALSE;
     gboolean dstat_ok;
+    int rename_errno;
     vfs_path_t *src_vpath, *dst_vpath;
 
     src_vpath = vfs_path_from_str (s);
@@ -1722,12 +1741,14 @@ do_move_dir_dir (const WPanel *panel, file_op_context_t *ctx, const char *s, con
         goto ret;
     }
 
-    if (errno != EXDEV)
+    rename_errno = errno;
+    if (rename_errno != EXDEV)
     {
         if (!ctx->ignore_all)
         {
             return_status =
-                files_error (ctx, _("Cannot move directory \"%s\" to \"%s\"\n%s"), s, d);
+                files_error (ctx, rename_errno,
+                             _("Cannot move directory \"%s\" to \"%s\"\n%s"), s, d);
             if (return_status == FILE_IGNORE_ALL)
                 ctx->ignore_all = TRUE;
             if (return_status == FILE_RETRY)

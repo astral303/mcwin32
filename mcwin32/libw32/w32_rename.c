@@ -140,6 +140,8 @@ w32_renameA(const char *ofile, const char *nfile)
     char osymbuf[WIN32_PATH_MAX], nsymbuf[WIN32_PATH_MAX];
     BY_HANDLE_FILE_INFORMATION oft = { 0 };
     const char *exopath;
+    DWORD system_error = ERROR_SUCCESS;
+    int error_number = 0;
     int ret = 0;
 
     if (NULL == ofile || NULL == nfile) {
@@ -165,7 +167,8 @@ w32_renameA(const char *ofile, const char *nfile)
         if (! FileStatA(ofile, &t_oft, 0)) {
             if (GetLastError() == ERROR_CANT_RESOLVE_FILENAME) {
                 // ELOOP - A loop exists in symbolic links encountered during resolution of the path argument.
-                errno = ELOOP;
+                system_error = ERROR_CANT_RESOLVE_FILENAME;
+                error_number = ELOOP;
                 ret = -1;
             }
         }
@@ -189,8 +192,14 @@ w32_renameA(const char *ofile, const char *nfile)
 #undef rename
         ret = rename(ofile, nfile);             // MoveFileA
 
-        if (-1 == ret && errno == EACCES) {
-            if (GetLastError() == ERROR_ACCESS_DENIED) {
+        if (-1 == ret) {
+            system_error = GetLastError();
+            error_number = errno;
+
+            if (system_error == ERROR_SHARING_VIOLATION ||
+                    system_error == ERROR_LOCK_VIOLATION) {
+                error_number = EBUSY;
+            } else if (error_number == EACCES && system_error == ERROR_ACCESS_DENIED) {
                 if (oft.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                     BY_HANDLE_FILE_INFORMATION nft = { 0 };
 
@@ -198,7 +207,7 @@ w32_renameA(const char *ofile, const char *nfile)
                     if (oft.dwVolumeSerialNumber != nft.dwVolumeSerialNumber) {
                         // EXDEV - The links named by new and old are on different file systems
                         //  and the implementation does not support links between file systems.
-                        errno = EXDEV;
+                        error_number = EXDEV;
                     }
                 }
             }
@@ -208,6 +217,10 @@ w32_renameA(const char *ofile, const char *nfile)
     }
 
     free((void*)exopath);
+    if (-1 == ret) {
+        errno = error_number;
+        SetLastError(system_error);
+    }
     return ret;
 }
 
@@ -218,6 +231,8 @@ w32_renameW(const wchar_t *ofile, const wchar_t *nfile)
     wchar_t osymbuf[WIN32_PATH_MAX], nsymbuf[WIN32_PATH_MAX];
     BY_HANDLE_FILE_INFORMATION oft = {0};
     const wchar_t *exopath;
+    DWORD system_error = ERROR_SUCCESS;
+    int error_number = 0;
     int ret = 0;
 
     if (NULL == ofile || NULL == nfile) {
@@ -243,7 +258,8 @@ w32_renameW(const wchar_t *ofile, const wchar_t *nfile)
         if (! FileStatW(ofile, &t_oft, 0)) {
             if (GetLastError() == ERROR_CANT_RESOLVE_FILENAME) {
                 // ELOOP - A loop exists in symbolic links encountered during resolution of the path argument.
-                errno = ELOOP;
+                system_error = ERROR_CANT_RESOLVE_FILENAME;
+                error_number = ELOOP;
                 ret = -1;
             }
         }
@@ -267,8 +283,14 @@ w32_renameW(const wchar_t *ofile, const wchar_t *nfile)
 #undef _wrename
         ret = _wrename(ofile, nfile);           // MoveFileW
 
-        if (-1 == ret && errno == EACCES) {
-            if (GetLastError() == ERROR_ACCESS_DENIED) {
+        if (-1 == ret) {
+            system_error = GetLastError();
+            error_number = errno;
+
+            if (system_error == ERROR_SHARING_VIOLATION ||
+                    system_error == ERROR_LOCK_VIOLATION) {
+                error_number = EBUSY;
+            } else if (error_number == EACCES && system_error == ERROR_ACCESS_DENIED) {
                 if (oft.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                     BY_HANDLE_FILE_INFORMATION nft = { 0 };
 
@@ -276,7 +298,7 @@ w32_renameW(const wchar_t *ofile, const wchar_t *nfile)
                     if (oft.dwVolumeSerialNumber != nft.dwVolumeSerialNumber) {
                         // EXDEV - The links named by new and old are on different file systems
                         //  and the implementation does not support links between file systems.
-                        errno = EXDEV;
+                        error_number = EXDEV;
                     }
                 }
             }
@@ -286,6 +308,10 @@ w32_renameW(const wchar_t *ofile, const wchar_t *nfile)
     }
 
     free((void*)exopath);
+    if (-1 == ret) {
+        errno = error_number;
+        SetLastError(system_error);
+    }
     return ret;
 }
 

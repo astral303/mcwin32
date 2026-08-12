@@ -25,6 +25,7 @@ The suite contains independent scenario packs. The default run omits packs and c
 | `console.*` | Ctrl+O user-screen restoration, retained shell output, and console geometry |
 | `viewer.*` | Raw and extension-filtered F3 over all four plain/spaced directory and filename combinations |
 | `shell.*` | Ctrl+Enter filenames, Ctrl+Shift+Enter full paths, Alt+A current directories, and manually entered path controls |
+| `directory-move.*` | Shift+F6 renames of nonempty directories with spaces, including a source held open by another process |
 | `pandoc.*` | Opt-in reproduction using a quoted HTML command and a controlled external-viewer rule |
 | Additional PowerShell cells | Unicode plus spaces, shell metacharacters, apostrophes, and literal percent signs |
 
@@ -83,6 +84,18 @@ It verifies a `pandoc "input file.html"` conversion from MC's PowerShell command
 
 This opt-in scenario additionally requires `pandoc.exe` on `PATH`.
 
+The directory-move pack includes a default locked-directory regression and an opt-in successful-rename control:
+
+```powershell
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name directory-move.locked.spaced-name
+
+pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
+    -Name directory-move.rename.spaced-name
+```
+
+The locked scenario starts a test-owned hidden PowerShell process with the source as its current directory. It verifies that Shift+F6 reports the directory as in use, leaves the source intact, and does not create the target. The scenario owns and stops the lock process; it does not depend on Python or an existing server.
+
 The optional ignored `mise.local.toml` may expose equivalent shortcuts:
 
 ```powershell
@@ -101,7 +114,7 @@ Local mise configuration is a developer convenience and must not be included in 
 
 ## Run native regression tests
 
-The native child-process test does not need Windows Terminal or an interactive desktop. From an x86 Visual Studio developer shell, after configuring `mcwin32`, run:
+The native regression suite does not need Windows Terminal or an interactive desktop. From an x86 Visual Studio developer shell, after configuring `mcwin32`, run:
 
 ```powershell
 Set-Location .\mcwin32
@@ -109,7 +122,7 @@ Set-Location .\mcwin32
 & .\support\gmake-42.exe "SHELL=$env:ComSpec" release test
 ```
 
-The test copies an argv probe into a path containing spaces, launches it through the ANSI and wide PowerShell paths, and verifies the child argv and CWD. It covers spaces, embedded quotes, and trailing backslashes at the real `CreateProcess` boundary.
+The shell test copies an argv probe into a path containing spaces, launches it through the ANSI and wide PowerShell paths, and verifies the child argv and CWD. It covers spaces, embedded quotes, and trailing backslashes at the real `CreateProcess` boundary. The rename test holds a nonempty directory with spaces as the process CWD and verifies that both ANSI and wide rename calls report `EBUSY` for the resulting sharing violation.
 
 An ignored `mise.local.toml` can expose the equivalent shortcuts:
 

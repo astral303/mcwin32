@@ -45,20 +45,26 @@ W32LIB=		$(D_LIB)/$(LP)w32_static$(A)
 
 PROBE=		$(D_OBJ)/pwsh$(E)
 TEST=		$(D_OBJ)/w32_shell_test$(E)
+RENAME_TEST=	$(D_OBJ)/w32_rename_test$(E)
 PROBEOBJ=	$(D_OBJ)/shell_argv_probe$(O)
 TESTOBJ=	$(D_OBJ)/w32_shell_test$(O)
+RENAME_TESTOBJ=	$(D_OBJ)/w32_rename_test$(O)
 
 .PHONY:		build check clean
-build:		$(PROBE) $(TEST)
+build:		$(PROBE) $(TEST) $(RENAME_TEST)
 
 check:		build
 		$(TEST) $(PROBE)
+		$(RENAME_TEST)
 
 $(PROBE):	$(D_OBJ)/.created $(PROBEOBJ)
 		$(LIBTOOL) --mode=link $(CC) $(LDFLAGS) -o $@ $(PROBEOBJ) $(LDLIBS)
 
 $(TEST):	$(D_OBJ)/.created $(TESTOBJ) $(W32LIB)
 		$(LIBTOOL) --mode=link $(CC) $(LDFLAGS) -o $@ $(TESTOBJ) $(W32LIB) $(LDLIBS)
+
+$(RENAME_TEST):	$(D_OBJ)/.created $(RENAME_TESTOBJ) $(W32LIB)
+		$(LIBTOOL) --mode=link $(CC) $(LDFLAGS) -o $@ $(RENAME_TESTOBJ) $(W32LIB) $(LDLIBS)
 
 $(D_OBJ)/.created:
 		@$(MKDIR_P) $(@D)
@@ -68,7 +74,8 @@ $(D_OBJ)/%$(O):	%.c
 		$(CC) $(CFLAGS) -o $@ -c $<
 
 clean:
-		-@$(LIBTOOL) --mode=clean $(RM) $(PROBEOBJ) $(TESTOBJ) $(PROBE) $(TEST)
+		-@$(LIBTOOL) --mode=clean $(RM) $(PROBEOBJ) $(TESTOBJ) $(RENAME_TESTOBJ) \
+			$(PROBE) $(TEST) $(RENAME_TEST)
 		-@$(RM) -f $(D_OBJ)/.created
 
 #end
