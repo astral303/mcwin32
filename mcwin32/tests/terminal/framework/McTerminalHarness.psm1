@@ -7,12 +7,14 @@ Import-Module $captureModulePath -Force
 $script:VirtualKeys = @{
     A = 0x41
     Backspace = 0x08
+    Down = 0x28
     End = 0x23
     Enter = 0x0D
     Escape = 0x1B
     F3 = 0x72
     F10 = 0x79
     F13 = 0x7C
+    Home = 0x24
     O = 0x4F
 }
 
@@ -433,7 +435,7 @@ function Get-McKeyAction {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13', 'O')]
+        [ValidateSet('A', 'Backspace', 'Down', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13', 'Home', 'O')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]
@@ -499,7 +501,7 @@ function Send-McTerminalKey {
         [object] $Session,
 
         [Parameter(Mandatory)]
-        [ValidateSet('A', 'Backspace', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13', 'O')]
+        [ValidateSet('A', 'Backspace', 'Down', 'End', 'Enter', 'Escape', 'F3', 'F10', 'F13', 'Home', 'O')]
         [string] $Key,
 
         [ValidateSet('Alt', 'Ctrl', 'Shift')]

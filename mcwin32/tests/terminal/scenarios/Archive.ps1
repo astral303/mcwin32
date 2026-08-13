@@ -1,26 +1,30 @@
 $createArchiveFixture = {
     param(
         [Parameter(Mandatory)]
-        [object] $Context
+        [object] $Context,
+
+        [string] $ArchiveName = 'sample-archive.zip',
+
+        [string] $EntryName = 'inside-archive-marker.txt'
     )
 
-    $archiveName = 'sample-archive.zip'
-    $entryName = 'inside-archive-marker.txt'
-    $entryMarker = 'MCWIN32-ZIP-ENTRY-CONTENT'
-    $sourceDirectory = Join-Path $Context.ArtifactDirectory 'archive-source'
-    $archivePath = Join-Path $Context.FixtureRoot $archiveName
+    $entryMarker = "MCWIN32-ZIP-ENTRY-CONTENT:$EntryName"
+    $sourceDirectory = Join-Path `
+        $Context.ArtifactDirectory `
+        ([IO.Path]::GetFileNameWithoutExtension($ArchiveName))
+    $archivePath = Join-Path $Context.FixtureRoot $ArchiveName
 
     [IO.Directory]::CreateDirectory($sourceDirectory) | Out-Null
     [IO.File]::WriteAllText(
-        (Join-Path $sourceDirectory $entryName),
+        (Join-Path $sourceDirectory $EntryName),
         $entryMarker,
         [Text.UTF8Encoding]::new($false)
     )
     [IO.Compression.ZipFile]::CreateFromDirectory($sourceDirectory, $archivePath)
 
     return [pscustomobject] @{
-        ArchiveName = $archiveName
-        EntryName = $entryName
+        ArchiveName = $ArchiveName
+        EntryName = $EntryName
     }
 }
 
@@ -33,14 +37,20 @@ $writeMcLauncher = {
         [string] $Name,
 
         [Parameter(Mandatory)]
-        [string[]] $SetupLines
+        [string[]] $SetupLines,
+
+        [string[]] $ArgumentList = @()
     )
 
+    $mcInvocation = '& {0}' -f (ConvertTo-McPowerShellLiteral -Value $Context.McPath)
+    foreach ($argument in $ArgumentList) {
+        $mcInvocation += ' ' + (ConvertTo-McPowerShellLiteral -Value $argument)
+    }
     $launcherPath = Join-Path $Context.ArtifactDirectory $Name
     $launcherLines = @(
         '$ErrorActionPreference = ''Stop'''
         $SetupLines
-        ('& {0}' -f (ConvertTo-McPowerShellLiteral -Value $Context.McPath))
+        $mcInvocation
         'exit $(if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE })'
     )
     [IO.File]::WriteAllText(
@@ -52,23 +62,41 @@ $writeMcLauncher = {
     return $launcherPath
 }
 
-$openArchive = {
-    param($Context)
+$newPerlEnabledScenarioContext = {
+    param(
+        [Parameter(Mandatory)]
+        [object] $Context,
 
-    $fixture = & $createArchiveFixture -Context $Context
+        [Parameter(Mandatory)]
+        [string] $LauncherName,
+
+        [string[]] $McArgumentList = @()
+    )
+
     $perlCommand = Get-Command perl.exe -CommandType Application -ErrorAction Stop
     $perlDirectory = Split-Path $perlCommand.Source -Parent
     $launcherPath = & $writeMcLauncher `
         -Context $Context `
-        -Name 'launch-mc-with-perl.ps1' `
+        -Name $LauncherName `
         -SetupLines @(
             ('$env:Path = {0} + '';'' + $env:Path' -f (
                 ConvertTo-McPowerShellLiteral -Value $perlDirectory
             ))
-        )
+        ) `
+        -ArgumentList $McArgumentList
 
     $scenarioContext = $Context.PSObject.Copy()
     $scenarioContext.McPath = $launcherPath
+    return $scenarioContext
+}.GetNewClosure()
+
+$openArchive = {
+    param($Context)
+
+    $fixture = & $createArchiveFixture -Context $Context
+    $scenarioContext = & $newPerlEnabledScenarioContext `
+        -Context $Context `
+        -LauncherName 'launch-mc-with-perl.ps1'
     $session = Start-McTerminalSession `
         -Context $scenarioContext `
         -WorkingDirectory $Context.FixtureRoot
@@ -94,6 +122,97 @@ $openArchive = {
             -Actual $archiveText `
             -Expected $fixture.EntryName `
             -Because 'Enter should open the selected ZIP as a virtual filesystem'
+
+        Send-McTerminalKey -Session $session -Key F10
+        $exitCode = Wait-McTerminalSessionExit `
+            -Session $session `
+            -Timeout $Context.Timeout
+        Assert-McEqual -Actual $exitCode -Expected 0 -Because 'MC should exit cleanly'
+    }
+    finally {
+        Stop-McTerminalSession -Session $session
+    }
+}.GetNewClosure()
+
+$leaveArchivesToHostDirectory = {
+    param($Context)
+
+    $hostMarkerName = '000-host-directory-marker.txt'
+    [IO.File]::WriteAllText(
+        (Join-Path $Context.FixtureRoot $hostMarkerName),
+        'MCWIN32-HOST-DIRECTORY',
+        [Text.UTF8Encoding]::new($false)
+    )
+
+    $shortFixture = & $createArchiveFixture `
+        -Context $Context `
+        -ArchiveName '86201FJ610.zip' `
+        -EntryName 'short-name-archive-entry.txt'
+    $longFixture = & $createArchiveFixture `
+        -Context $Context `
+        -ArchiveName 'Rel_UK.23.16.70_NAFTA_MID_PRODUCTION.SystemOnly.zip' `
+        -EntryName 'long-name-archive-entry.txt'
+    $archiveCases = @(
+        [pscustomobject] @{
+            Fixture = $shortFixture
+            CaptureName = 'archive-exit-short-name'
+            SelectLast = $false
+        },
+        [pscustomobject] @{
+            Fixture = $longFixture
+            CaptureName = 'archive-exit-long-name'
+            SelectLast = $true
+        }
+    )
+
+    $scenarioContext = & $newPerlEnabledScenarioContext `
+        -Context $Context `
+        -LauncherName 'launch-mc-for-archive-round-trip.ps1' `
+        -McArgumentList @($Context.FixtureRoot, $Context.ArtifactDirectory)
+    $session = Start-McTerminalSession `
+        -Context $scenarioContext `
+        -WorkingDirectory $Context.FixtureRoot
+    try {
+        Wait-McTerminalSessionText `
+            -Session $session `
+            -Needle $shortFixture.ArchiveName `
+            -Timeout $Context.Timeout `
+            -Range Visible | Out-Null
+
+        foreach ($archiveCase in $archiveCases) {
+            if ($archiveCase.SelectLast) {
+                Send-McTerminalKey -Session $session -Key End
+            }
+            else {
+                Send-McTerminalKey -Session $session -Key Home
+                Send-McTerminalKey -Session $session -Key Down
+                Send-McTerminalKey -Session $session -Key Down
+            }
+            Send-McTerminalKey -Session $session -Key Enter
+
+            Wait-McTerminalSessionText `
+                -Session $session `
+                -Needle $archiveCase.Fixture.EntryName `
+                -Timeout $Context.Timeout `
+                -Range Visible | Out-Null
+
+            Send-McTerminalKey -Session $session -Key Home
+            Send-McTerminalKey -Session $session -Key Enter
+
+            Wait-McTerminalSessionText `
+                -Session $session `
+                -Needle $hostMarkerName `
+                -Timeout $Context.Timeout `
+                -Range Visible | Out-Null
+            $hostText = Save-McTerminalCapture `
+                -Session $session `
+                -Name $archiveCase.CaptureName `
+                -Range Visible
+            Assert-McTextContains `
+                -Actual $hostText `
+                -Expected $hostMarkerName `
+                -Because 'leaving an archive through .. should return to its host directory'
+        }
 
         Send-McTerminalKey -Session $session -Key F10
         $exitCode = Wait-McTerminalSessionExit `
@@ -167,6 +286,12 @@ $reportMissingPerlWithoutAssertion = {
         Tags = @('archive', 'extfs', 'regression')
         DisabledByDefault = $false
         Run = $openArchive
+    },
+    [pscustomobject] @{
+        Name = 'archive.exit.returns-to-host-directory'
+        Tags = @('archive', 'extfs', 'regression')
+        DisabledByDefault = $false
+        Run = $leaveArchivesToHostDirectory
     },
     [pscustomobject] @{
         Name = 'archive.missing-perl.clean-error'

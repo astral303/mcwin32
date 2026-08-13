@@ -2338,6 +2338,7 @@ custom_canonicalize_pathname(char *orgpath, CANON_PATH_FLAGS flags)
     /* Collapse "/.." with the previous part of path */
     if (flags & CANON_PATH_REMDOUBLEDOTS)
     {
+        /* IS_PATH_SEP may evaluate its argument twice on Windows. */
 #ifdef HAVE_CHARSET
         const size_t enc_prefix_len = strlen (VFS_ENCODING_PREFIX);
 #endif /* HAVE_CHARSET */
@@ -2357,8 +2358,10 @@ custom_canonicalize_pathname(char *orgpath, CANON_PATH_FLAGS flags)
                 && strncmp (s - url_delim_len + 2, VFS_PATH_URL_DELIMITER, url_delim_len) == 0)
             {
                 s -= (url_delim_len - 2);
-                while (s >= lpath && !IS_PATH_SEP (*s--))
-                    ;
+                while (s >= lpath && !IS_PATH_SEP (*s))
+                    s--;
+                if (s >= lpath)
+                    s--;
             }
 
             while (s >= lpath)
@@ -2369,8 +2372,12 @@ custom_canonicalize_pathname(char *orgpath, CANON_PATH_FLAGS flags)
                     char *vfs_prefix = s - url_delim_len;
                     vfs_class *vclass;
 
-                    while (vfs_prefix > lpath && !IS_PATH_SEP (*--vfs_prefix))
-                        ;
+                    while (vfs_prefix > lpath)
+                    {
+                        vfs_prefix--;
+                        if (IS_PATH_SEP (*vfs_prefix))
+                            break;
+                    }
                     if (IS_PATH_SEP (*vfs_prefix))
                         vfs_prefix++;
                     *(s - url_delim_len) = '\0';
