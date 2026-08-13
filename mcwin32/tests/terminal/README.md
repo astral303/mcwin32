@@ -23,6 +23,7 @@ The suite contains independent scenario packs. The default run omits packs and c
 | --- | --- |
 | `harness.*` | Launch/capture/exit, console input, marker synchronization, and sequential cleanup |
 | `console.*` | Ctrl+O user-screen restoration, retained shell output, and console geometry |
+| `archive.*` | Enter-on-ZIP extfs navigation and clean missing-interpreter errors |
 | `viewer.*` | Raw and extension-filtered F3 over all four plain/spaced directory and filename combinations |
 | `shell.*` | Ctrl+Enter filenames, Ctrl+Shift+Enter full paths, Alt+A current directories, and manually entered path controls |
 | `shell-interrupt.*` | Ctrl+C delivery to a foreground native process while MC remains alive |
@@ -97,6 +98,8 @@ pwsh -NoProfile -File .\mcwin32\tests\terminal\run.ps1 `
 
 The locked scenario starts a test-owned hidden PowerShell process with the source as its current directory. It verifies that Shift+F6 reports the directory as in use, leaves the source intact, and does not create the target. The scenario owns and stops the lock process; it does not depend on Python or an existing server.
 
+The archive pack creates its own ZIP fixture. `archive.enter.zip` requires `perl.exe` on `PATH`; the local mise task supplies the project-local Strawberry Perl installation. `archive.missing-perl.clean-error` removes Perl from the launched MC process and verifies that the resulting pipe error does not emit a GLib assertion.
+
 The optional ignored `mise.local.toml` may expose equivalent shortcuts:
 
 ```powershell
@@ -106,6 +109,7 @@ mise run terminal-test-x64 -- -Name harness.launch-capture-exit
 mise run terminal-test-x64 -- -Name shell.ctrl-shift-enter.spaced-dir.spaced-file
 mise run terminal-test-x64 -- -Name shell.alt-a.spaced-dir
 mise run terminal-test-x64 -- -Name shell-interrupt.ctrl-c.foreground-process
+mise run terminal-test-x64 -- -Name 'archive.*'
 mise run terminal-test-x64 -- -Name console.ctrl-o.latest-output-visible -KeepArtifacts
 mise run terminal-check-x64
 ```

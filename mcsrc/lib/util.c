@@ -1555,7 +1555,8 @@ mc_replace_error (GError **dest, int code, const char *format, ...)
         tmp_error = g_error_new_valist (MC_ERROR, code, format, args);
         va_end (args);
 
-        g_error_free (*dest);
+        if (*dest != NULL)
+            g_error_free (*dest);
         *dest = NULL;
         g_propagate_error (dest, tmp_error);
     }
