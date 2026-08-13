@@ -133,7 +133,7 @@ $reportMissingPerlWithoutAssertion = {
 
         Wait-McTerminalSessionText `
             -Session $session `
-            -Needle 'Cannot create pipe descriptor' `
+            -Needle 'Required script interpreter not found in PATH: perl' `
             -Timeout $Context.Timeout `
             -Range Document | Out-Null
         $failureText = Save-McTerminalCapture `
@@ -142,8 +142,8 @@ $reportMissingPerlWithoutAssertion = {
             -Range Document
         Assert-McTextContains `
             -Actual $failureText `
-            -Expected 'Cannot create pipe descriptor' `
-            -Because 'a missing archive interpreter should produce a useful error'
+            -Expected 'Required script interpreter not found in PATH: perl' `
+            -Because 'a missing archive interpreter should identify the required executable'
         Assert-McTextNotContains `
             -Actual $failureText `
             -Unexpected 'g_error_free' `

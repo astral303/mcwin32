@@ -105,6 +105,7 @@ pipe_open (const char *ocommand, gboolean fdout, gboolean fderr, gboolean fdin, 
     win32_exec_t *args = NULL;
     const char *busybox = mc_BUSYBOX();
     const char *cmd = NULL;
+    const char *script_interpreter = NULL;
     mc_pipe_t *p = NULL;
     int x_errno = -1;
 
@@ -151,6 +152,7 @@ pipe_open (const char *ocommand, gboolean fdout, gboolean fderr, gboolean fdin, 
 
                 if (exec[0] == 'p') {           // perl/python.
                     t_cmd = g_strconcat(exec, " ", command, NULL);
+                    script_interpreter = exec;
                 } else {                        // sh/ash/bash.
                     t_cmd = g_strconcat("\"", busybox, "\" ", exec, " ", command, NULL);
                 }
@@ -236,7 +238,10 @@ pipe_open (const char *ocommand, gboolean fdout, gboolean fderr, gboolean fdin, 
     return p;
 
 error:;
-    if (x_errno > 0) {
+    if (x_errno == ENOENT && script_interpreter != NULL) {
+        mc_replace_error (error, MC_PIPE_ERROR_CREATE_PIPE,
+                _("Required script interpreter not found in PATH: %s"), script_interpreter);
+    } else if (x_errno > 0) {
         mc_replace_error (error, MC_PIPE_ERROR_CREATE_PIPE, "%s : %s",
                 _("Cannot create pipe descriptor"), strerror(x_errno));
     } else {
